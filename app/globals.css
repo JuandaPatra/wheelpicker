@@ -17,6 +17,29 @@ body {
   font-family: var(--font-sans);
 }
 
+@layer base {
+  a[href],
+  button:not(:disabled),
+  summary,
+  select,
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
@@ -126,4 +149,14 @@ body {
 }
 .animate-wild-shake {
   animation: wild-shake 0.7s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-in,
+  .animate-scale-in,
+  .animate-wild-shake,
+  .holo-anim::before,
+  .holo-anim::after {
+    animation: none !important;
+  }
 }

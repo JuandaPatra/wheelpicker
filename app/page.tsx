@@ -85,6 +85,7 @@ export default function Home() {
   // Handle spin again from modal
   const handleSpinAgain = () => {
     setShowModal(false);
+    if (wheelItems.length < 2) return;
     // Small delay before spinning again
     setTimeout(() => {
       setIsSpinning(true);
@@ -347,9 +348,12 @@ export default function Home() {
           disabledIndices={disabledIndices}
           onToggleDisable={toggleDisable}
           onDisableAll={(indices) => setDisabledIndices(prev => [...new Set([...prev, ...indices])])}
+          onEnableAll={(indices) => setDisabledIndices(prev => prev.filter(i => !indices.includes(i)))}
+          canSpinAgain={wheelItems.length >= 2}
           effectsEnabled={effectsEnabled}
           onClose={() => setBulkResults(null)}
           onSpinAgain={() => {
+            if (wheelItems.length < 2) return;
             setBulkResults(null);
             setTimeout(() => setIsSpinning(true), 200);
           }}
