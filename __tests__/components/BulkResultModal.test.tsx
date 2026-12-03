@@ -24,6 +24,12 @@ describe('components/BulkResultModal', () => {
     jest.clearAllMocks();
   });
 
+  function openAllCards(count: number) {
+    for (let i = 1; i <= count; i++) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`Open result ${i}`) }));
+    }
+  }
+
   it('reveals a card and toggles per-card disable state', () => {
     render(<BulkResultModal {...defaultProps} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open result 1' }));
@@ -35,21 +41,71 @@ describe('components/BulkResultModal', () => {
     expect(defaultProps.onToggleDisable).toHaveBeenCalledWith(0);
   });
 
-  it('shows Disable All Results when none are disabled', () => {
+  it('renders long result text in a scrollable max-height box without line-clamp ellipsis', () => {
+    const longTitle = 'THE LORD OF THE RINGS: THE TWO TOWERS EXTENDED EDITION';
+    render(
+      <BulkResultModal
+        {...defaultProps}
+        results={[
+          { text: longTitle, index: 0 },
+          { text: 'Short', index: 1 },
+        ]}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open result 1' }));
+
+    const textContainer = screen.getByTestId('bulk-card-text-0');
+    expect(textContainer).toHaveTextContent(longTitle);
+    expect(textContainer.className).toContain('overflow-y-auto');
+    expect(textContainer.className).not.toContain('line-clamp');
+  });
+
+  it('disables Disable All Results until all cards are opened', () => {
     render(<BulkResultModal {...defaultProps} />);
+
     const bulkBtn = screen.getByRole('button', { name: /Disable All Results \(3\)/i });
+    expect(bulkBtn).toBeDisabled();
+    expect(
+      screen.getByText('Open all 3 cards to enable Disable All (3 remaining).')
+    ).toBeInTheDocument();
+
+    fireEvent.click(bulkBtn);
+    expect(defaultProps.onDisableAll).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open result 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open result 2' }));
+    expect(bulkBtn).toBeDisabled();
+    expect(
+      screen.getByText('Open all 3 cards to enable Disable All (1 remaining).')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open result 3' }));
+    expect(bulkBtn).toBeEnabled();
+    expect(
+      screen.queryByText(/Open all 3 cards to enable Disable All/i)
+    ).not.toBeInTheDocument();
+
     fireEvent.click(bulkBtn);
     expect(defaultProps.onDisableAll).toHaveBeenCalledWith([0, 1, 2]);
   });
 
-  it('shows split Disable Remaining and Re-enable Disabled when partially disabled', () => {
+  it('locks Disable Remaining until all cards are opened while keeping Re-enable Disabled clickable', () => {
     render(<BulkResultModal {...defaultProps} disabledIndices={[1]} />);
     expect(screen.getByText('1 of 3 disabled')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Disable Remaining \(2\)/i }));
+    const disableRemainingBtn = screen.getByRole('button', { name: /Disable Remaining \(2\)/i });
+    const reenableBtn = screen.getByRole('button', { name: /Re-enable Disabled \(1\)/i });
+
+    expect(disableRemainingBtn).toBeDisabled();
+    expect(reenableBtn).toBeEnabled();
+
+    openAllCards(3);
+    expect(disableRemainingBtn).toBeEnabled();
+
+    fireEvent.click(disableRemainingBtn);
     expect(defaultProps.onDisableAll).toHaveBeenCalledWith([0, 2]);
 
-    fireEvent.click(screen.getByRole('button', { name: /Re-enable Disabled \(1\)/i }));
+    fireEvent.click(reenableBtn);
     expect(defaultProps.onEnableAll).toHaveBeenCalledWith([1]);
   });
 

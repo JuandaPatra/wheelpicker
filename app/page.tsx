@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import BulkResultModal from '@/components/BulkResultModal';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import WheelCanvas, { WHEEL_SHAPES, type WheelShape } from '@/components/WheelCanvas';
@@ -9,9 +9,15 @@ import ResultModal from '@/components/ResultModal';
 import SpinHistory from '@/components/SpinHistory';
 import ColorPicker from '@/components/ColorPicker';
 import { DEFAULT_COLORS } from '@/utils/colors';
-import { getWheelItems } from '@/utils/wheelUtils';
+import {
+  createDefaultWheelList,
+  getCombinedWheelItems,
+  makeWheelItemKey,
+  parseWheelItemKey,
+  type CombinedWheelRef,
+  type WheelList,
+} from '@/utils/wheelUtils';
 import { shuffleArray, MAX_ITEMS } from '@/utils/validation';
-import { useMemo } from 'react';
 
 interface HistoryEntry {
   winner: string;
@@ -22,26 +28,66 @@ export default function Home() {
   const wheelContainerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showTop, setShowTop] = useState(false);
+
   // Persistent state
-  const [items, setItems] = useLocalStorage<string[]>('wheelItems', []);
+  const [lists, setLists] = useLocalStorage<WheelList[]>('wheelLists', [createDefaultWheelList()]);
+  const [activeListId, setActiveListId] = useLocalStorage<string>('activeListId', 'list-1');
   const [colors, setColors] = useLocalStorage<string[]>('wheelColors', DEFAULT_COLORS);
   const [backgroundImage, setBackgroundImage] = useLocalStorage<string | null>('wheelBackground', null);
   const [history, setHistory] = useLocalStorage<HistoryEntry[]>('spinHistory', []);
   const [effectsEnabled, setEffectsEnabled] = useLocalStorage<boolean>('effectsEnabled', true);
   const [shape, setShape] = useLocalStorage<WheelShape>('wheelShape', 'classic');
   const [repeatCount, setRepeatCount] = useLocalStorage<number>('repeatCount', 1);
-  const [disabledIndices, setDisabledIndices] = useLocalStorage<number[]>('disabledIndices', []);
+
+  // Migrate legacy single-list keys (`wheelItems` / `disabledIndices`) once if `wheelLists` is not stored yet
+  useEffect(() => {
+    try {
+      const hasLists = window.localStorage.getItem('wheelLists');
+      if (hasLists !== null) return;
+      const rawItems = window.localStorage.getItem('wheelItems');
+      const rawDisabled = window.localStorage.getItem('disabledIndices');
+      if (!rawItems && !rawDisabled) return;
+      const parsedItems = rawItems ? JSON.parse(rawItems) : [];
+      const parsedDisabled = rawDisabled ? JSON.parse(rawDisabled) : [];
+      if (Array.isArray(parsedItems) && (parsedItems.length > 0 || (Array.isArray(parsedDisabled) && parsedDisabled.length > 0))) {
+        setLists([
+          createDefaultWheelList(
+            parsedItems.filter((item): item is string => typeof item === 'string'),
+            Array.isArray(parsedDisabled) ? parsedDisabled.filter((i): i is number => typeof i === 'number') : []
+          ),
+        ]);
+        setActiveListId('list-1');
+      }
+    } catch {
+      // Ignore malformed legacy storage
+    }
+  }, [setLists, setActiveListId]);
+
+  const safeLists = useMemo(
+    () => (lists.length > 0 ? lists : [createDefaultWheelList()]),
+    [lists]
+  );
+
+  const activeList = useMemo(
+    () => safeLists.find((l) => l.id === activeListId) ?? safeLists[0],
+    [safeLists, activeListId]
+  );
 
   // UI state
   const [isSpinning, setIsSpinning] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const [winner, setWinner] = useState<{ text: string; index: number } | null>(null);
+  const [winner, setWinner] = useState<{ text: string; listId: string; itemIndex: number } | null>(null);
   const [spinDuration, setSpinDuration] = useState<'short' | 'normal' | 'long' | 'epic'>('normal');
 
-  // Calculate items actually shown on the wheel
-  const { wheelItems, originalIndices: wheelMapping } = useMemo(() =>
-    getWheelItems(items, disabledIndices, repeatCount),
-    [items, disabledIndices, repeatCount]
+  // Calculate items actually shown on the wheel across all enabled lists
+  const { wheelItems, refs: wheelMapping } = useMemo(
+    () => getCombinedWheelItems(safeLists, repeatCount),
+    [safeLists, repeatCount]
+  );
+
+  const combinedDisabledKeys = useMemo(
+    () => safeLists.flatMap((list) => list.disabledIndices.map((idx) => makeWheelItemKey(list.id, idx))),
+    [safeLists]
   );
 
   // ?bulk=N: one spin yields N results, each opened by click
@@ -62,31 +108,120 @@ export default function Home() {
     setBulkEnabled(!bulkOn);
     if (urlActive) setBulkCount(bulkShown);
   };
-  const [bulkResults, setBulkResults] = useState<{ text: string; index: number }[] | null>(null);
+  const [bulkResults, setBulkResults] = useState<{ text: string; index: string }[] | null>(null);
 
   // Handle spin end
-  const handleSpinEnd = useCallback((winnerText: string, winnerIndex: number) => {
-    if (bulk > 1) {
-      // every card is a different item; fewer unique items than `bulk` means fewer cards
-      const winnerSrc = wheelMapping[winnerIndex];
-      const others = shuffleArray([...new Set(wheelMapping)].filter(src => src !== winnerSrc)).slice(0, bulk - 1);
-      const all = [winnerSrc, ...others].map(src => ({ text: items[src], index: src }));
-      setBulkResults(all);
-      setHistory(prev => [...all.map(r => ({ winner: r.text, timestamp: Date.now() })), ...prev]);
-      return;
+  const handleSpinEnd = useCallback(
+    (winnerText: string, winnerIndex: number) => {
+      const winnerRef = wheelMapping[winnerIndex];
+      if (!winnerRef) return;
+
+      if (bulk > 1) {
+        // Every card is a distinct item across all enabled lists; fewer unique items than `bulk` yields fewer cards
+        const seen = new Set<string>([winnerRef.key]);
+        const uniqueOthers: CombinedWheelRef[] = [];
+        for (const ref of wheelMapping) {
+          if (!seen.has(ref.key)) {
+            seen.add(ref.key);
+            uniqueOthers.push(ref);
+          }
+        }
+        const picked = [winnerRef, ...shuffleArray(uniqueOthers).slice(0, bulk - 1)];
+        const all = picked.map((ref) => ({
+          text: safeLists.find((l) => l.id === ref.listId)?.items[ref.itemIndex] ?? winnerText,
+          index: ref.key,
+        }));
+        setBulkResults(all);
+        setHistory((prev) => [...all.map((r) => ({ winner: r.text, timestamp: Date.now() })), ...prev]);
+        return;
+      }
+
+      setWinner({ text: winnerText, listId: winnerRef.listId, itemIndex: winnerRef.itemIndex });
+      setShowModal(true);
+      setHistory((prev) => [{ winner: winnerText, timestamp: Date.now() }, ...prev]);
+    },
+    [setHistory, wheelMapping, bulk, safeLists]
+  );
+
+  // List update helpers
+  const updateListById = useCallback(
+    (listId: string, updater: (list: WheelList) => WheelList) => {
+      setLists((prev) => {
+        const base = prev.length > 0 ? prev : [createDefaultWheelList()];
+        return base.map((list) => (list.id === listId ? updater(list) : list));
+      });
+    },
+    [setLists]
+  );
+
+  const setActiveItems = useCallback(
+    (nextItems: string[]) => {
+      updateListById(activeList.id, (list) => ({
+        ...list,
+        items: nextItems,
+        disabledIndices: list.disabledIndices.filter((i) => i >= 0 && i < nextItems.length),
+      }));
+    },
+    [activeList.id, updateListById]
+  );
+
+  const toggleDisableInList = useCallback(
+    (listId: string, itemIndex: number) => {
+      updateListById(listId, (list) => ({
+        ...list,
+        disabledIndices: list.disabledIndices.includes(itemIndex)
+          ? list.disabledIndices.filter((i) => i !== itemIndex)
+          : [...list.disabledIndices, itemIndex],
+      }));
+    },
+    [updateListById]
+  );
+
+  const removeItemFromList = useCallback(
+    (listId: string, removedIndex: number) => {
+      updateListById(listId, (list) => ({
+        ...list,
+        items: list.items.filter((_, i) => i !== removedIndex),
+        disabledIndices: list.disabledIndices
+          .filter((i) => i !== removedIndex)
+          .map((i) => (i > removedIndex ? i - 1 : i)),
+      }));
+    },
+    [updateListById]
+  );
+
+  const handleToggleListEnabled = useCallback(
+    (listId: string) => {
+      updateListById(listId, (list) => ({
+        ...list,
+        enabledOnWheel: !list.enabledOnWheel,
+      }));
+    },
+    [updateListById]
+  );
+
+  const handleAddList = useCallback(() => {
+    const existingIds = new Set(safeLists.map((l) => l.id));
+    const existingNames = new Set(safeLists.map((l) => l.name));
+    let num = safeLists.length + 1;
+    while (existingIds.has(`list-${num}`) || existingNames.has(`List ${num}`)) {
+      num += 1;
     }
-    // Map wheel index back to source index
-    const sourceIndex = wheelMapping[winnerIndex];
-    setWinner({ text: winnerText, index: sourceIndex });
-    setShowModal(true);
-    setHistory(prev => [{ winner: winnerText, timestamp: Date.now() }, ...prev]);
-  }, [setHistory, wheelMapping, bulk, items]);
+    const newList: WheelList = {
+      id: `list-${num}`,
+      name: `List ${num}`,
+      items: [],
+      disabledIndices: [],
+      enabledOnWheel: true,
+    };
+    setLists((prev) => [...(prev.length > 0 ? prev : [createDefaultWheelList()]), newList]);
+    setActiveListId(newList.id);
+  }, [safeLists, setLists, setActiveListId]);
 
   // Handle spin again from modal
   const handleSpinAgain = () => {
     setShowModal(false);
     if (wheelItems.length < 2) return;
-    // Small delay before spinning again
     setTimeout(() => {
       setIsSpinning(true);
     }, 200);
@@ -95,18 +230,9 @@ export default function Home() {
   // Handle remove item from modal
   const handleRemoveItem = () => {
     if (winner !== null) {
-      const removedIndex = winner.index;
-      setItems(prev => prev.filter((_, i) => i !== removedIndex));
-
-      // Update disabled indices because they shift
-      setDisabledIndices(prev =>
-        prev
-          .filter(i => i !== removedIndex)
-          .map(i => i > removedIndex ? i - 1 : i)
-      );
+      removeItemFromList(winner.listId, winner.itemIndex);
     }
     setShowModal(false);
-    // Spin again if we have enough items
     setTimeout(() => {
       if (wheelItems.length >= 2) {
         setIsSpinning(true);
@@ -114,35 +240,84 @@ export default function Home() {
     }, 200);
   };
 
-  const toggleDisable = (index: number) => {
-    setDisabledIndices(prev =>
-      prev.includes(index)
-        ? prev.filter(i => i !== index)
-        : [...prev, index]
-    );
-  };
-
-  // Shuffle items AND remap disabledIndices so disabled states follow their items
+  // Shuffle active list items AND remap disabledIndices so disabled states follow their items
   const handleShuffle = useCallback(() => {
-    // Build an array of indices [0, 1, 2, ...] and shuffle it
-    const indices = items.map((_, i) => i);
+    const indices = activeList.items.map((_, i) => i);
     const shuffledIndices = shuffleArray(indices);
+    const newItems = shuffledIndices.map((i) => activeList.items[i]);
 
-    // Reorder items according to shuffled indices
-    const newItems = shuffledIndices.map(i => items[i]);
-
-    // Build a reverse mapping: oldIndex -> newIndex
     const oldToNew = new Map<number, number>();
     shuffledIndices.forEach((oldIdx, newIdx) => {
       oldToNew.set(oldIdx, newIdx);
     });
 
-    // Remap disabled indices to follow items to their new positions
-    const newDisabled = disabledIndices.map(oldIdx => oldToNew.get(oldIdx)!).filter(i => i !== undefined);
+    const newDisabled = activeList.disabledIndices
+      .map((oldIdx) => oldToNew.get(oldIdx))
+      .filter((i): i is number => i !== undefined);
 
-    setItems(newItems);
-    setDisabledIndices(newDisabled);
-  }, [items, disabledIndices, setItems, setDisabledIndices]);
+    updateListById(activeList.id, (list) => ({
+      ...list,
+      items: newItems,
+      disabledIndices: newDisabled,
+    }));
+  }, [activeList.id, activeList.items, activeList.disabledIndices, updateListById]);
+
+  const handleBulkToggleDisable = useCallback(
+    (key: string) => {
+      const parsed = parseWheelItemKey(key);
+      if (!parsed) return;
+      toggleDisableInList(parsed.listId, parsed.itemIndex);
+    },
+    [toggleDisableInList]
+  );
+
+  const handleBulkDisableAll = useCallback(
+    (keys: string[]) => {
+      const byList = new Map<string, number[]>();
+      for (const key of keys) {
+        const parsed = parseWheelItemKey(key);
+        if (!parsed) continue;
+        byList.set(parsed.listId, [...(byList.get(parsed.listId) ?? []), parsed.itemIndex]);
+      }
+      if (byList.size === 0) return;
+      setLists((prev) =>
+        (prev.length > 0 ? prev : [createDefaultWheelList()]).map((list) => {
+          const toDisable = byList.get(list.id);
+          if (!toDisable) return list;
+          return {
+            ...list,
+            disabledIndices: [...new Set([...list.disabledIndices, ...toDisable])],
+          };
+        })
+      );
+    },
+    [setLists]
+  );
+
+  const handleBulkEnableAll = useCallback(
+    (keys: string[]) => {
+      const byList = new Map<string, Set<number>>();
+      for (const key of keys) {
+        const parsed = parseWheelItemKey(key);
+        if (!parsed) continue;
+        const set = byList.get(parsed.listId) ?? new Set<number>();
+        set.add(parsed.itemIndex);
+        byList.set(parsed.listId, set);
+      }
+      if (byList.size === 0) return;
+      setLists((prev) =>
+        (prev.length > 0 ? prev : [createDefaultWheelList()]).map((list) => {
+          const toEnable = byList.get(list.id);
+          if (!toEnable) return list;
+          return {
+            ...list,
+            disabledIndices: list.disabledIndices.filter((i) => !toEnable.has(i)),
+          };
+        })
+      );
+    },
+    [setLists]
+  );
 
   return (
     <div
@@ -152,16 +327,14 @@ export default function Home() {
       style={
         backgroundImage
           ? {
-            backgroundImage: `url(${backgroundImage})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            backgroundRepeat: 'no-repeat',
-          }
+              backgroundImage: `url(${backgroundImage})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+              backgroundRepeat: 'no-repeat',
+            }
           : undefined
       }
     >
-      {/* Header - Fixed or part of the first snap section? Let's keep it part of flow but minimal */}
-
       {/* Section 1: Wheel (Full Screen Snap) */}
       <section className="h-dvh w-full snap-center flex flex-col items-center justify-center p-4">
         <header className="absolute top-0 left-0 right-0 py-4 px-4 text-left z-10">
@@ -209,12 +382,19 @@ export default function Home() {
       <section className="min-h-screen w-full snap-start container mx-auto px-4 py-8 max-w-6xl">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 bg-gray-800/50 backdrop-blur-sm p-6 rounded-2xl border border-gray-700 shadow-xl">
           <ListManager
-            items={items}
-            setItems={setItems}
-            disabledIndices={disabledIndices}
-            onToggleDisable={toggleDisable}
-            onEnableAll={() => setDisabledIndices([])}
+            items={activeList.items}
+            setItems={setActiveItems}
+            disabledIndices={activeList.disabledIndices}
+            onToggleDisable={(idx) => toggleDisableInList(activeList.id, idx)}
+            onEnableAll={() => updateListById(activeList.id, (list) => ({ ...list, disabledIndices: [] }))}
+            onRemoveItem={(idx) => removeItemFromList(activeList.id, idx)}
+            onClearAll={() => updateListById(activeList.id, (list) => ({ ...list, items: [], disabledIndices: [] }))}
             onShuffle={handleShuffle}
+            lists={safeLists}
+            activeListId={activeList.id}
+            onSelectList={setActiveListId}
+            onToggleListEnabled={handleToggleListEnabled}
+            onAddList={handleAddList}
           />
           {/* Height follows the list; history scrolls inside it instead of growing */}
           <div className="h-80 md:h-auto md:relative">
@@ -231,16 +411,21 @@ export default function Home() {
                 {(['short', 'normal', 'long', 'epic'] as const).map((duration) => (
                   <button
                     key={duration}
+                    type="button"
                     onClick={() => setSpinDuration(duration)}
-                    className={`px-3 py-2 rounded-lg text-sm font-medium capitalize transition-all ${spinDuration === duration
-                      ? 'bg-blue-600 text-white shadow-lg scale-105'
-                      : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                      }`}
+                    className={`px-3 py-2 rounded-lg text-sm font-medium capitalize transition-all ${
+                      spinDuration === duration
+                        ? 'bg-blue-600 text-white shadow-lg scale-105'
+                        : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                    }`}
                   >
-                    {duration === 'short' ? 'Fast' :
-                      duration === 'normal' ? 'Normal' :
-                        duration === 'long' ? 'Slow Stop' :
-                          'Very Slow 🐢'}
+                    {duration === 'short'
+                      ? 'Fast'
+                      : duration === 'normal'
+                        ? 'Normal'
+                        : duration === 'long'
+                          ? 'Slow Stop'
+                          : 'Very Slow 🐢'}
                   </button>
                 ))}
               </div>
@@ -252,6 +437,7 @@ export default function Home() {
                   <span className="text-2xl">🎁</span> Bulk Results
                 </h2>
                 <button
+                  type="button"
                   onClick={toggleBulk}
                   aria-label="Toggle bulk results"
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${bulkOn ? 'bg-blue-600' : 'bg-gray-600'}`}
@@ -260,7 +446,9 @@ export default function Home() {
                 </button>
               </div>
               <div className="flex items-center justify-between mt-3">
-                <label htmlFor="bulkCount" className="text-gray-300">Cards per spin (max {MAX_ITEMS})</label>
+                <label htmlFor="bulkCount" className="text-gray-300">
+                  Cards per spin (max {MAX_ITEMS})
+                </label>
                 <input
                   id="bulkCount"
                   type="number"
@@ -284,13 +472,17 @@ export default function Home() {
                   <span className="text-2xl">✨</span> Visual Effects
                 </h2>
                 <button
+                  type="button"
                   onClick={() => setEffectsEnabled(!effectsEnabled)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${effectsEnabled ? 'bg-blue-600' : 'bg-gray-600'
-                    }`}
+                  aria-label="Toggle visual effects"
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${
+                    effectsEnabled ? 'bg-blue-600' : 'bg-gray-600'
+                  }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${effectsEnabled ? 'translate-x-6' : 'translate-x-1'
-                      }`}
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      effectsEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
                   />
                 </button>
               </div>
@@ -315,6 +507,7 @@ export default function Home() {
                   step="1"
                   value={repeatCount}
                   onChange={(e) => setRepeatCount(parseInt(e.target.value))}
+                  aria-label="Repeat multiplier"
                   className="w-full h-2 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600 mb-1"
                 />
                 <div className="flex justify-between text-xs text-gray-500 px-1">
@@ -345,10 +538,10 @@ export default function Home() {
       {bulkResults && (
         <BulkResultModal
           results={bulkResults}
-          disabledIndices={disabledIndices}
-          onToggleDisable={toggleDisable}
-          onDisableAll={(indices) => setDisabledIndices(prev => [...new Set([...prev, ...indices])])}
-          onEnableAll={(indices) => setDisabledIndices(prev => prev.filter(i => !indices.includes(i)))}
+          disabledIndices={combinedDisabledKeys}
+          onToggleDisable={handleBulkToggleDisable}
+          onDisableAll={handleBulkDisableAll}
+          onEnableAll={handleBulkEnableAll}
           canSpinAgain={wheelItems.length >= 2}
           effectsEnabled={effectsEnabled}
           onClose={() => setBulkResults(null)}
@@ -362,6 +555,7 @@ export default function Home() {
 
       {showTop && (
         <button
+          type="button"
           onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
           aria-label="Scroll to top"
           className="fixed bottom-6 right-6 z-40 h-12 w-12 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-2xl shadow-xl transition-colors"
@@ -379,7 +573,7 @@ export default function Home() {
         onRemoveItem={handleRemoveItem}
         onDisableItem={() => {
           if (winner !== null) {
-            toggleDisable(winner.index);
+            toggleDisableInList(winner.listId, winner.itemIndex);
           }
           setShowModal(false);
         }}

@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import ListManager from '@/components/ListManager';
 import { MAX_ITEMS } from '@/utils/validation';
+import type { WheelList } from '@/utils/wheelUtils';
 
 describe('components/ListManager', () => {
     const defaultProps = {
@@ -9,6 +10,7 @@ describe('components/ListManager', () => {
         disabledIndices: [],
         onToggleDisable: jest.fn(),
         onEnableAll: jest.fn(),
+        onShuffle: jest.fn(),
     };
 
     beforeEach(() => {
@@ -99,13 +101,10 @@ describe('components/ListManager', () => {
         expect(sorted).toEqual(['Cherry', 'Banana', 'Apple']);
     });
 
-    it('should shuffle items when the Shuffle button is clicked', () => {
+    it('should call onShuffle when the Shuffle button is clicked', () => {
         render(<ListManager {...defaultProps} />);
         fireEvent.click(screen.getByText('🔀 Shuffle'));
-        expect(defaultProps.setItems).toHaveBeenCalled();
-        const shuffled = defaultProps.setItems.mock.calls[0][0];
-        expect(shuffled).toHaveLength(3);
-        expect(shuffled.sort()).toEqual(['Apple', 'Banana', 'Cherry']);
+        expect(defaultProps.onShuffle).toHaveBeenCalledTimes(1);
     });
 
     it('should clear all items when Clear All is clicked', () => {
@@ -161,5 +160,58 @@ describe('components/ListManager', () => {
     it('should enable Export CSV button when items exist', () => {
         render(<ListManager {...defaultProps} />);
         expect(screen.getByText('Export CSV').closest('button')).not.toBeDisabled();
+    });
+
+    // ─── Multi-select list tabs ──────────────────────────────
+
+    it('renders list tabs, supports toggling wheel inclusion, switching tabs, and adding a new list', () => {
+        const lists: WheelList[] = [
+            { id: 'list-1', name: 'List 1', items: ['Apple', 'Banana'], disabledIndices: [], enabledOnWheel: true },
+            { id: 'list-2', name: 'List 2', items: ['Cherry'], disabledIndices: [], enabledOnWheel: false },
+        ];
+        const onSelectList = jest.fn();
+        const onToggleListEnabled = jest.fn();
+        const onAddList = jest.fn();
+
+        render(
+            <ListManager
+                {...defaultProps}
+                lists={lists}
+                activeListId="list-1"
+                onSelectList={onSelectList}
+                onToggleListEnabled={onToggleListEnabled}
+                onAddList={onAddList}
+            />
+        );
+
+        expect(screen.getByText('1 of 2 lists on wheel')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByLabelText('Use List 2 on wheel'));
+        expect(onToggleListEnabled).toHaveBeenCalledWith('list-2');
+
+        fireEvent.click(screen.getByRole('button', { name: /List 2/i }));
+        expect(onSelectList).toHaveBeenCalledWith('list-2');
+
+        fireEvent.click(screen.getByRole('button', { name: /New List/i }));
+        expect(onAddList).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows status warning when no lists are checked for the wheel', () => {
+        const lists: WheelList[] = [
+            { id: 'list-1', name: 'List 1', items: ['Apple'], disabledIndices: [], enabledOnWheel: false },
+        ];
+        render(
+            <ListManager
+                {...defaultProps}
+                lists={lists}
+                activeListId="list-1"
+                onSelectList={jest.fn()}
+                onToggleListEnabled={jest.fn()}
+                onAddList={jest.fn()}
+            />
+        );
+        expect(
+            screen.getByText('No list is selected for the wheel. Check at least one list above to spin.')
+        ).toBeInTheDocument();
     });
 });

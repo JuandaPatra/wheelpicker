@@ -3,12 +3,17 @@
 import { useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
 
-interface BulkResultModalProps {
-  results: { text: string; index: number }[];
-  disabledIndices: number[];
-  onToggleDisable: (index: number) => void;
-  onDisableAll: (indices: number[]) => void;
-  onEnableAll?: (indices: number[]) => void;
+export interface BulkResultItem<T extends string | number = number | string> {
+  text: string;
+  index: T;
+}
+
+interface BulkResultModalProps<T extends string | number = number | string> {
+  results: BulkResultItem<T>[];
+  disabledIndices: T[];
+  onToggleDisable: (index: T) => void;
+  onDisableAll: (indices: T[]) => void;
+  onEnableAll?: (indices: T[]) => void;
   canSpinAgain?: boolean;
   effectsEnabled: boolean;
   onClose: () => void;
@@ -55,7 +60,7 @@ function EyeOnIcon() {
   );
 }
 
-export default function BulkResultModal({
+export default function BulkResultModal<T extends string | number = number | string>({
   results,
   disabledIndices,
   onToggleDisable,
@@ -65,7 +70,7 @@ export default function BulkResultModal({
   effectsEnabled,
   onClose,
   onSpinAgain,
-}: BulkResultModalProps) {
+}: BulkResultModalProps<T>) {
   const [revealed, setRevealed] = useState<Set<number>>(new Set());
 
   // exactly one wild card per bulk, position fixed for the lifetime of the modal
@@ -89,6 +94,8 @@ export default function BulkResultModal({
   const activeInBulkCount = activeInBulkIndices.length;
   const allDisabled = uniqueResultIndices.length > 0 && activeInBulkCount === 0;
   const partiallyDisabled = disabledInBulkCount > 0 && activeInBulkCount > 0;
+  const unrevealedCount = Math.max(0, results.length - revealed.size);
+  const allRevealed = results.length > 0 && unrevealedCount === 0;
 
   const handleEnableAllBulk = () => {
     if (onEnableAll) {
@@ -242,34 +249,40 @@ export default function BulkResultModal({
                     >
                       {wild && (
                         <>
-                          <span className={`text-2xl sm:text-3xl leading-none ${isDisabled ? 'text-slate-300' : ''}`}>
+                          <span className={`shrink-0 text-2xl sm:text-3xl leading-none ${isDisabled ? 'text-slate-300' : ''}`}>
                             CIHUY
                           </span>
-                          <span className={`text-[11px] tracking-widest uppercase ${isDisabled ? 'text-slate-400' : ''}`}>
+                          <span className={`shrink-0 text-[11px] tracking-widest uppercase ${isDisabled ? 'text-slate-400' : ''}`}>
                             ★ Wild ★
                           </span>
                         </>
                       )}
                       {isDisabled && (
-                        <span className="inline-flex items-center rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
+                        <span className="shrink-0 inline-flex items-center rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
                           Disabled
                         </span>
                       )}
-                      <span
-                        className={`text-sm sm:text-base lg:text-lg leading-tight uppercase max-w-full line-clamp-3 ${
+                      <div
+                        data-testid={`bulk-card-text-${i}`}
+                        tabIndex={open ? 0 : -1}
+                        className={`w-full min-h-0 overflow-y-auto overscroll-contain px-1 text-center break-words text-sm sm:text-base lg:text-lg leading-tight uppercase rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${
                           wild
-                            ? `border-y py-1 w-full ${isDisabled ? 'border-slate-500/50' : 'border-amber-300/60'}`
-                            : ''
+                            ? `max-h-[3.75rem] sm:max-h-[4.25rem] border-y py-1 ${
+                                isDisabled ? 'border-slate-500/50 focus-visible:outline-slate-300' : 'border-amber-300/60 focus-visible:outline-amber-300'
+                              }`
+                            : `max-h-[5.5rem] sm:max-h-[6.25rem] ${
+                                isDisabled ? 'focus-visible:outline-slate-300' : 'focus-visible:outline-amber-950'
+                              }`
                         } ${isDisabled ? 'line-through text-slate-200' : ''}`}
                       >
                         {text}
-                      </span>
+                      </div>
                       <button
                         type="button"
                         onClick={() => onToggleDisable(index)}
                         aria-pressed={isDisabled}
                         aria-label={isDisabled ? `Enable ${text} on wheel` : `Disable ${text} from wheel`}
-                        className={`min-h-[40px] sm:min-h-[44px] w-full max-w-[132px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        className={`shrink-0 min-h-[40px] sm:min-h-[44px] w-full max-w-[132px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 ${
                           isDisabled
                             ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 focus-visible:outline-emerald-300'
                             : wild
@@ -302,8 +315,10 @@ export default function BulkResultModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
+                disabled={!allRevealed}
+                aria-describedby={!allRevealed ? 'bulk-disable-lock-hint' : undefined}
                 onClick={() => onDisableAll(activeInBulkIndices)}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 hover:bg-amber-500/25 active:scale-[0.99] text-amber-300 px-5 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 enabled:hover:bg-amber-500/25 enabled:active:scale-[0.99] disabled:bg-gray-700/60 disabled:border-gray-600 disabled:text-slate-300 disabled:opacity-65 text-amber-300 px-5 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
               >
                 <EyeOffIcon />
                 <span>Disable Remaining ({activeInBulkCount})</span>
@@ -320,12 +335,19 @@ export default function BulkResultModal({
           ) : (
             <button
               type="button"
+              disabled={!allRevealed}
+              aria-describedby={!allRevealed ? 'bulk-disable-lock-hint' : undefined}
               onClick={() => onDisableAll(activeInBulkIndices)}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 hover:bg-amber-500/25 active:scale-[0.99] text-amber-300 px-6 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 enabled:hover:bg-amber-500/25 enabled:active:scale-[0.99] disabled:bg-gray-700/60 disabled:border-gray-600 disabled:text-slate-300 disabled:opacity-65 text-amber-300 px-6 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
             >
               <EyeOffIcon />
               <span>Disable All Results ({uniqueResultIndices.length})</span>
             </button>
+          )}
+          {!allDisabled && !allRevealed && (
+            <p id="bulk-disable-lock-hint" className="text-gray-300 text-xs text-center mt-2" role="status">
+              Open all {results.length} cards to enable Disable All ({unrevealedCount} remaining).
+            </p>
           )}
         </div>
 
