@@ -1,5 +1,5 @@
 // Maximum number of items allowed on the wheel
-export const MAX_ITEMS = 100;
+export const MAX_ITEMS = 200;
 export const MIN_ITEMS_TO_SPIN = 2;
 
 export interface ValidationResult {
@@ -14,12 +14,12 @@ export interface ValidationResult {
 export function parseItems(input: string): string[] {
   // Split by newlines first, then by commas if it's a single line
   let lines = input.split(/\r?\n/);
-  
+
   // If only one line, try splitting by comma
   if (lines.length === 1 && input.includes(',')) {
     lines = input.split(',');
   }
-  
+
   return lines;
 }
 
@@ -38,7 +38,7 @@ export function normalizeItems(items: string[]): string[] {
 export function validateItems(items: string[], existingCount: number = 0): ValidationResult {
   const normalized = normalizeItems(items);
   const availableSlots = MAX_ITEMS - existingCount;
-  
+
   if (normalized.length <= availableSlots) {
     return {
       items: normalized,
@@ -46,7 +46,7 @@ export function validateItems(items: string[], existingCount: number = 0): Valid
       originalCount: normalized.length
     };
   }
-  
+
   return {
     items: normalized.slice(0, availableSlots),
     wasTruncated: true,
