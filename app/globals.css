@@ -151,10 +151,19 @@ body {
   animation: wild-shake 0.7s ease-in-out;
 }
 
+@keyframes pack-hover {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+.animate-pack-hover {
+  animation: pack-hover 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-slide-in,
   .animate-scale-in,
   .animate-wild-shake,
+  .animate-pack-hover,
   .holo-anim::before,
   .holo-anim::after {
     animation: none !important;

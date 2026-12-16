@@ -1,7 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
+
+export type BulkOpenMode = 'standard' | 'brewek';
 
 export interface BulkResultItem<T extends string | number = number | string> {
   text: string;
@@ -15,12 +17,14 @@ interface BulkResultModalProps<T extends string | number = number | string> {
   onDisableAll: (indices: T[]) => void;
   onEnableAll?: (indices: T[]) => void;
   canSpinAgain?: boolean;
+  openMode?: BulkOpenMode;
   effectsEnabled: boolean;
   onClose: () => void;
   onSpinAgain: () => void;
 }
 
 const FUT_SHAPE = 'polygon(0 5%, 8% 4%, 15% 0, 85% 0, 92% 4%, 100% 5%, 100% 82%, 50% 100%, 0 82%)';
+const SWIPE_THRESHOLD_PX = 75;
 
 function EyeOffIcon() {
   return (
@@ -60,6 +64,177 @@ function EyeOnIcon() {
   );
 }
 
+function PackEmblem() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 64 64"
+      fill="none"
+      className="h-14 w-14 text-amber-300 drop-shadow"
+    >
+      <rect x="12" y="14" width="24" height="34" rx="4" transform="rotate(-10 12 14)" stroke="currentColor" strokeWidth="2.5" fill="rgba(251,191,36,0.12)" />
+      <rect x="24" y="12" width="24" height="34" rx="4" transform="rotate(8 24 12)" stroke="currentColor" strokeWidth="2.5" fill="rgba(30,58,138,0.65)" />
+      <circle cx="33" cy="30" r="8" stroke="currentColor" strokeWidth="2.5" fill="rgba(15,23,42,0.9)" />
+      <path d="M33 22v16M25 30h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+interface BulkResultCardProps<T extends string | number> {
+  text: string;
+  itemIndex: T;
+  cardPosition: number;
+  isOpen: boolean;
+  isWild: boolean;
+  isDisabled: boolean;
+  effectsEnabled: boolean;
+  onReveal: (cardPosition: number, sourceEl: HTMLElement) => void;
+  onToggleDisable: (index: T) => void;
+}
+
+/** Single FUT-styled bulk result card with front '?' face and revealed back face. */
+function BulkResultCard<T extends string | number>({
+  text,
+  itemIndex,
+  cardPosition,
+  isOpen,
+  isWild,
+  isDisabled,
+  effectsEnabled,
+  onReveal,
+  onToggleDisable,
+}: BulkResultCardProps<T>) {
+  // FUT-style card outline; the outer layer is the border colour, the inner one the fill
+  const outer = 'absolute inset-0 p-[3px]';
+  const inner = 'relative w-full h-full flex flex-col items-center justify-center gap-1.5 px-3 pt-4 pb-[22%] text-center';
+  const shape = { clipPath: FUT_SHAPE };
+  const outerBg = isDisabled
+    ? 'bg-slate-500'
+    : isWild
+      ? 'bg-amber-300'
+      : 'bg-amber-200';
+  const backInnerBg = isDisabled
+    ? isWild
+      ? 'linear-gradient(160deg, #1e293b, #0f172a 60%, #090d16)'
+      : 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
+    : isWild
+      ? 'linear-gradient(135deg, transparent 55%, rgba(96,165,250,0.45) 70%, transparent 82%), linear-gradient(60deg, transparent 60%, rgba(147,197,253,0.35) 75%, transparent 88%), linear-gradient(160deg, #0a1240, #1d3a9e 50%, #0a1a5c)'
+      : 'linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)';
+
+  return (
+    <div
+      className={`aspect-[5/8] w-full ${isOpen && isWild && !isDisabled && effectsEnabled ? 'animate-wild-shake' : ''}`}
+      style={{ perspective: '1000px' }}
+    >
+      <div
+        className="relative w-full h-full"
+        style={{
+          transformStyle: 'preserve-3d',
+          transition: effectsEnabled ? 'transform 0.7s' : 'none',
+          transform: isOpen ? 'rotateY(180deg)' : 'none',
+        }}
+      >
+        {/* front: closed card, identical for every card (gold, with disabled indicator if disabled before flip) */}
+        <button
+          type="button"
+          onClick={(e) => onReveal(cardPosition, e.currentTarget)}
+          tabIndex={isOpen ? -1 : 0}
+          aria-label={`Open result ${cardPosition + 1}${isDisabled ? ' (disabled on wheel)' : ''}`}
+          className={`${outer} ${isDisabled ? 'bg-slate-500' : 'bg-amber-200'} hover:scale-105 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300`}
+          style={{ ...shape, backfaceVisibility: 'hidden', pointerEvents: isOpen ? 'none' : 'auto' }}
+        >
+          <div
+            className={`${inner} ${isDisabled ? 'text-slate-200' : 'text-amber-900/70'} text-6xl font-extrabold`}
+            style={{
+              ...shape,
+              background: isDisabled
+                ? 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
+                : 'linear-gradient(120deg, transparent 38%, rgba(194,120,30,0.55) 42%, rgba(255,230,150,0.7) 48%, transparent 52%), linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)',
+            }}
+          >
+            <span>?</span>
+            {isDisabled && (
+              <span className="rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
+                Disabled
+              </span>
+            )}
+          </div>
+        </button>
+
+        {/* back: revealed result */}
+        <div
+          className={`${outer} ${outerBg}`}
+          style={{
+            ...shape,
+            backfaceVisibility: 'hidden',
+            transform: 'rotateY(180deg)',
+            pointerEvents: isOpen ? 'auto' : 'none',
+            visibility: isOpen ? 'visible' : 'hidden',
+          }}
+        >
+          <div
+            className={`${inner} font-extrabold break-words ${
+              isDisabled
+                ? 'text-slate-200'
+                : isWild
+                  ? `holo text-amber-300 ${effectsEnabled ? 'holo-anim' : ''}`
+                  : 'text-amber-950'
+            }`}
+            style={{ ...shape, background: backInnerBg }}
+          >
+            {isWild && (
+              <>
+                <span className={`shrink-0 text-2xl sm:text-3xl leading-none ${isDisabled ? 'text-slate-300' : ''}`}>
+                  CIHUY
+                </span>
+                <span className={`shrink-0 text-[11px] tracking-widest uppercase ${isDisabled ? 'text-slate-400' : ''}`}>
+                  ★ Wild ★
+                </span>
+              </>
+            )}
+            {isDisabled && (
+              <span className="shrink-0 inline-flex items-center rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
+                Disabled
+              </span>
+            )}
+            <div
+              data-testid={`bulk-card-text-${cardPosition}`}
+              tabIndex={isOpen ? 0 : -1}
+              className={`w-full min-h-0 overflow-y-auto overscroll-contain px-1 text-center break-words text-sm sm:text-base lg:text-lg leading-tight uppercase rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                isWild
+                  ? `max-h-[3.75rem] sm:max-h-[4.25rem] border-y py-1 ${
+                      isDisabled ? 'border-slate-500/50 focus-visible:outline-slate-300' : 'border-amber-300/60 focus-visible:outline-amber-300'
+                    }`
+                  : `max-h-[5.5rem] sm:max-h-[6.25rem] ${
+                      isDisabled ? 'focus-visible:outline-slate-300' : 'focus-visible:outline-amber-950'
+                    }`
+              } ${isDisabled ? 'line-through text-slate-200' : ''}`}
+            >
+              {text}
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleDisable(itemIndex)}
+              aria-pressed={isDisabled}
+              aria-label={isDisabled ? `Enable ${text} on wheel` : `Disable ${text} from wheel`}
+              className={`shrink-0 min-h-[40px] sm:min-h-[44px] w-full max-w-[132px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                isDisabled
+                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 focus-visible:outline-emerald-300'
+                  : isWild
+                    ? 'bg-amber-300/15 hover:bg-amber-300/25 text-amber-200 border-amber-300/45 focus-visible:outline-amber-300'
+                    : 'bg-amber-950/15 hover:bg-amber-950/25 text-amber-950 border-amber-950/35 focus-visible:outline-amber-950'
+              }`}
+            >
+              {isDisabled ? <EyeOnIcon /> : <EyeOffIcon />}
+              <span>{isDisabled ? 'Enable' : 'Disable'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BulkResultModal<T extends string | number = number | string>({
   results,
   disabledIndices,
@@ -67,11 +242,23 @@ export default function BulkResultModal<T extends string | number = number | str
   onDisableAll,
   onEnableAll,
   canSpinAgain = true,
+  openMode = 'standard',
   effectsEnabled,
   onClose,
   onSpinAgain,
 }: BulkResultModalProps<T>) {
   const [revealed, setRevealed] = useState<Set<number>>(new Set());
+  const [brewekStage, setBrewekStage] = useState<'sealed' | 'stack' | 'grid'>(() =>
+    openMode === 'brewek' ? 'sealed' : 'grid'
+  );
+  const [tearProgress, setTearProgress] = useState(0);
+  const [stackCursor, setStackCursor] = useState(0);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingCard, setIsDraggingCard] = useState(false);
+
+  const packRef = useRef<HTMLDivElement>(null);
+  const cardStageRef = useRef<HTMLDivElement>(null);
+  const dragStartXRef = useRef<number | null>(null);
 
   // exactly one wild card per bulk, position fixed for the lifetime of the modal
   const [wildIndex] = useState(() => Math.floor(Math.random() * results.length));
@@ -105,12 +292,15 @@ export default function BulkResultModal<T extends string | number = number | str
     }
   };
 
-  const reveal = (i: number, e: React.MouseEvent<HTMLButtonElement>) => {
-    setRevealed((prev) => new Set(prev).add(i));
+  const fireCardConfetti = (i: number, sourceEl?: HTMLElement | null) => {
     if (!effectsEnabled) return;
-    // burst from the clicked card
-    const r = e.currentTarget.getBoundingClientRect();
-    const origin = { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight };
+    const origin = sourceEl
+      ? (() => {
+          const r = sourceEl.getBoundingClientRect();
+          return { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height / 2) / window.innerHeight };
+        })()
+      : { x: 0.5, y: 0.45 };
+
     if (i === wildIndex) {
       confetti({
         particleCount: 80,
@@ -133,6 +323,88 @@ export default function BulkResultModal<T extends string | number = number | str
     });
   };
 
+  const reveal = (i: number, sourceEl: HTMLElement | null) => {
+    setRevealed((prev) => new Set(prev).add(i));
+    fireCardConfetti(i, sourceEl);
+  };
+
+  const openPack = () => {
+    if (brewekStage !== 'sealed') return;
+    setTearProgress(100);
+    if (effectsEnabled) {
+      const r = packRef.current?.getBoundingClientRect();
+      const origin = r
+        ? { x: (r.left + r.width / 2) / window.innerWidth, y: (r.top + r.height * 0.22) / window.innerHeight }
+        : { x: 0.5, y: 0.35 };
+      confetti({
+        particleCount: 70,
+        spread: 100,
+        origin,
+        colors: ['#FDE68A', '#F59E0B', '#60A5FA', '#FFFFFF'],
+        zIndex: 100,
+      });
+    }
+    setBrewekStage('stack');
+  };
+
+  const handleTearChange = (nextValue: number) => {
+    const clamped = Math.min(100, Math.max(0, nextValue));
+    setTearProgress(clamped);
+    if (clamped >= 85) {
+      openPack();
+    }
+  };
+
+  // Switch to grid view without revealing unswiped cards
+  const handleViewInGrid = () => {
+    setBrewekStage('grid');
+  };
+
+  const currentCard = results[stackCursor];
+  const isCurrentCardOpen = currentCard ? revealed.has(stackCursor) : false;
+  const hasNextInStack = stackCursor < results.length - 1;
+
+  const handleNextInStack = () => {
+    if (hasNextInStack) {
+      setStackCursor((prev) => prev + 1);
+    } else {
+      setBrewekStage('grid');
+    }
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragStartXRef.current = e.clientX;
+    setIsDraggingCard(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartXRef.current === null) return;
+    setDragOffsetX(e.clientX - dragStartXRef.current);
+  };
+
+  const handleCardPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartXRef.current === null) return;
+    const delta = e.clientX - dragStartXRef.current;
+    dragStartXRef.current = null;
+    setIsDraggingCard(false);
+    setDragOffsetX(0);
+
+    if (Math.abs(delta) >= SWIPE_THRESHOLD_PX) {
+      if (!isCurrentCardOpen) {
+        reveal(stackCursor, cardStageRef.current);
+      } else {
+        handleNextInStack();
+      }
+    }
+  };
+
+  const crimpPattern = {
+    backgroundImage:
+      'repeating-linear-gradient(90deg, rgba(253,230,138,0.22) 0px, rgba(253,230,138,0.22) 3px, rgba(15,23,42,0.55) 3px, rgba(15,23,42,0.55) 7px)',
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
@@ -151,10 +423,16 @@ export default function BulkResultModal<T extends string | number = number | str
           ✕
         </button>
         <h2 id="bulk-results-title" className="text-2xl font-bold text-white mb-1 text-center">
-          🎁 {results.length} Results
+          {openMode === 'brewek' ? '🧧' : '🎁'} {results.length} Results
         </h2>
         <p className="text-gray-300 text-sm text-center mb-5">
-          Opened {revealed.size} of {results.length}. Click a card to reveal.
+          {brewekStage === 'sealed'
+            ? `Pack sealed with ${results.length} cards. Tear the foil strip or tap below to open.`
+            : `Opened ${revealed.size} of ${results.length}. ${
+                brewekStage === 'stack'
+                  ? 'Swipe or click each card to reveal.'
+                  : 'Click a closed card to reveal.'
+              }`}
           {disabledInBulkCount > 0 && (
             <span className="ml-2 inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300 border border-amber-400/30">
               {disabledInBulkCount} of {uniqueResultIndices.length} disabled
@@ -162,144 +440,236 @@ export default function BulkResultModal<T extends string | number = number | str
           )}
         </p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 lg:gap-6 mb-8">
-          {results.map(({ text, index }, i) => {
-            const open = revealed.has(i);
-            const wild = i === wildIndex;
-            const isDisabled = disabledSet.has(index);
-            // FUT-style card outline; the outer layer is the border colour, the inner one the fill
-            const outer = 'absolute inset-0 p-[3px]';
-            const inner = 'relative w-full h-full flex flex-col items-center justify-center gap-1.5 px-3 pt-4 pb-[22%] text-center';
-            const shape = { clipPath: FUT_SHAPE };
-            const outerBg = isDisabled
-              ? 'bg-slate-500'
-              : wild
-                ? 'bg-amber-300'
-                : 'bg-amber-200';
-            const backInnerBg = isDisabled
-              ? wild
-                ? 'linear-gradient(160deg, #1e293b, #0f172a 60%, #090d16)'
-                : 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
-              : wild
-                ? 'linear-gradient(135deg, transparent 55%, rgba(96,165,250,0.45) 70%, transparent 82%), linear-gradient(60deg, transparent 60%, rgba(147,197,253,0.35) 75%, transparent 88%), linear-gradient(160deg, #0a1240, #1d3a9e 50%, #0a1a5c)'
-                : 'linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)';
-
-            return (
-              // perspective on the wrapper, 3D flip on the inner card
+        {brewekStage === 'sealed' && (
+          <div className="flex flex-col items-center gap-5 mb-8">
+            <div
+              ref={packRef}
+              className={`relative w-full max-w-[264px] aspect-[2/3] flex flex-col rounded-2xl border-2 border-amber-300/75 bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-950 shadow-2xl overflow-hidden ${
+                effectsEnabled ? 'animate-pack-hover' : ''
+              }`}
+            >
+              {/* Top foil crimp + peeling tear strip */}
               <div
-                key={i}
-                className={`aspect-[5/8] ${open && wild && !isDisabled && effectsEnabled ? 'animate-wild-shake' : ''}`}
-                style={{ perspective: '1000px' }}
+                className="relative shrink-0 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-amber-950 transition-transform"
+                style={{
+                  transform: `translate(${tearProgress * 0.28}px, ${-tearProgress * 0.14}px) rotate(${tearProgress * 0.08}deg)`,
+                  opacity: Math.max(0.25, 1 - tearProgress / 150),
+                }}
               >
-                <div
-                  className="relative w-full h-full"
-                  style={{
-                    transformStyle: 'preserve-3d',
-                    transition: effectsEnabled ? 'transform 0.7s' : 'none',
-                    transform: open ? 'rotateY(180deg)' : 'none',
-                  }}
-                >
-                  {/* front: closed card, identical for every card (gold, with disabled indicator if disabled before flip) */}
-                  <button
-                    type="button"
-                    onClick={(e) => reveal(i, e)}
-                    tabIndex={open ? -1 : 0}
-                    aria-label={`Open result ${i + 1}${isDisabled ? ' (disabled on wheel)' : ''}`}
-                    className={`${outer} ${isDisabled ? 'bg-slate-500' : 'bg-amber-200'} hover:scale-105 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300`}
-                    style={{ ...shape, backfaceVisibility: 'hidden', pointerEvents: open ? 'none' : 'auto' }}
-                  >
+                <div className="h-3 w-full opacity-75" style={crimpPattern} />
+                <div className="relative px-3.5 py-2.5 border-b-2 border-dashed border-amber-950/60">
+                  <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider mb-1.5">
+                    <span>Tear Strip</span>
+                    <span>{tearProgress}%</span>
+                  </div>
+                  {/* Custom foil zipper track driven by invisible accessible range input */}
+                  <div className="relative h-7 rounded-full bg-amber-950/20 border border-amber-950/30 overflow-hidden flex items-center">
                     <div
-                      className={`${inner} ${isDisabled ? 'text-slate-200' : 'text-amber-900/70'} text-6xl font-extrabold`}
+                      className="h-full bg-gradient-to-r from-amber-500/70 to-yellow-100/90 transition-[width] duration-75"
+                      style={{ width: `${tearProgress}%` }}
+                    />
+                    <div
+                      className="absolute top-0.5 bottom-0.5 flex items-center justify-center rounded-full bg-amber-950 text-amber-200 px-2.5 text-[10px] font-extrabold tracking-wider uppercase shadow pointer-events-none"
                       style={{
-                        ...shape,
-                        background: isDisabled
-                          ? 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
-                          : 'linear-gradient(120deg, transparent 38%, rgba(194,120,30,0.55) 42%, rgba(255,230,150,0.7) 48%, transparent 52%), linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)',
+                        left: `calc(${tearProgress}% - ${tearProgress * 0.68}px)`,
                       }}
                     >
-                      <span>?</span>
-                      {isDisabled && (
-                        <span className="rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
-                          Disabled
-                        </span>
-                      )}
+                      {'Slide >>'}
                     </div>
-                  </button>
-
-                  {/* back: revealed result */}
-                  <div
-                    className={`${outer} ${outerBg}`}
-                    style={{
-                      ...shape,
-                      backfaceVisibility: 'hidden',
-                      transform: 'rotateY(180deg)',
-                      pointerEvents: open ? 'auto' : 'none',
-                      visibility: open ? 'visible' : 'hidden',
-                    }}
-                  >
-                    <div
-                      className={`${inner} font-extrabold break-words ${
-                        isDisabled
-                          ? 'text-slate-200'
-                          : wild
-                            ? `holo text-amber-300 ${effectsEnabled ? 'holo-anim' : ''}`
-                            : 'text-amber-950'
-                      }`}
-                      style={{ ...shape, background: backInnerBg }}
-                    >
-                      {wild && (
-                        <>
-                          <span className={`shrink-0 text-2xl sm:text-3xl leading-none ${isDisabled ? 'text-slate-300' : ''}`}>
-                            CIHUY
-                          </span>
-                          <span className={`shrink-0 text-[11px] tracking-widest uppercase ${isDisabled ? 'text-slate-400' : ''}`}>
-                            ★ Wild ★
-                          </span>
-                        </>
-                      )}
-                      {isDisabled && (
-                        <span className="shrink-0 inline-flex items-center rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
-                          Disabled
-                        </span>
-                      )}
-                      <div
-                        data-testid={`bulk-card-text-${i}`}
-                        tabIndex={open ? 0 : -1}
-                        className={`w-full min-h-0 overflow-y-auto overscroll-contain px-1 text-center break-words text-sm sm:text-base lg:text-lg leading-tight uppercase rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${
-                          wild
-                            ? `max-h-[3.75rem] sm:max-h-[4.25rem] border-y py-1 ${
-                                isDisabled ? 'border-slate-500/50 focus-visible:outline-slate-300' : 'border-amber-300/60 focus-visible:outline-amber-300'
-                              }`
-                            : `max-h-[5.5rem] sm:max-h-[6.25rem] ${
-                                isDisabled ? 'focus-visible:outline-slate-300' : 'focus-visible:outline-amber-950'
-                              }`
-                        } ${isDisabled ? 'line-through text-slate-200' : ''}`}
-                      >
-                        {text}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onToggleDisable(index)}
-                        aria-pressed={isDisabled}
-                        aria-label={isDisabled ? `Enable ${text} on wheel` : `Disable ${text} from wheel`}
-                        className={`shrink-0 min-h-[40px] sm:min-h-[44px] w-full max-w-[132px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                          isDisabled
-                            ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 focus-visible:outline-emerald-300'
-                            : wild
-                              ? 'bg-amber-300/15 hover:bg-amber-300/25 text-amber-200 border-amber-300/45 focus-visible:outline-amber-300'
-                              : 'bg-amber-950/15 hover:bg-amber-950/25 text-amber-950 border-amber-950/35 focus-visible:outline-amber-950'
-                        }`}
-                      >
-                        {isDisabled ? <EyeOnIcon /> : <EyeOffIcon />}
-                        <span>{isDisabled ? 'Enable' : 'Disable'}</span>
-                      </button>
-                    </div>
+                    <label htmlFor="brewek-tear-slider" className="sr-only">
+                      Slide right to tear open pack
+                    </label>
+                    <input
+                      id="brewek-tear-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={tearProgress}
+                      onChange={(e) => handleTearChange(Number(e.target.value))}
+                      onMouseUp={() => tearProgress < 85 && setTearProgress(0)}
+                      onTouchEnd={() => tearProgress < 85 && setTearProgress(0)}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-grab active:cursor-grabbing"
+                    />
                   </div>
                 </div>
               </div>
-            );
-          })}
-        </div>
+
+              {/* Glowing seam revealed as the top flap is pulled */}
+              <div
+                aria-hidden="true"
+                className="h-1 w-full bg-gradient-to-r from-transparent via-amber-200 to-transparent transition-opacity"
+                style={{ opacity: tearProgress > 0 ? Math.min(1, tearProgress / 60) : 0 }}
+              />
+
+              {/* Pack artwork body */}
+              <div
+                className="relative flex-1 flex flex-col items-center justify-between px-5 py-5 text-center"
+                style={{
+                  background:
+                    'linear-gradient(125deg, transparent 30%, rgba(251,191,36,0.14) 46%, rgba(96,165,250,0.18) 54%, transparent 70%)',
+                }}
+              >
+                <div className="w-full rounded-xl border border-amber-300/35 bg-slate-950/35 px-4 py-5 flex-1 flex flex-col items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300/90">
+                    Wheel Picker
+                  </span>
+
+                  <div className="flex flex-col items-center gap-2.5">
+                    <PackEmblem />
+                    <span className="inline-flex items-center rounded-md bg-amber-300/15 border border-amber-300/45 px-3 py-1 text-xs font-extrabold uppercase tracking-widest text-amber-200">
+                      Brewek Pack
+                    </span>
+                    <p className="text-3xl font-extrabold tracking-tight text-white">
+                      {results.length} CARDS
+                    </p>
+                  </div>
+
+                  <p className="text-xs font-medium text-blue-200/90">
+                    1 Wild card inside
+                  </p>
+                </div>
+              </div>
+
+              {/* Bottom foil crimp */}
+              <div
+                className="h-3.5 w-full shrink-0 bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-400 opacity-85"
+                style={crimpPattern}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={openPack}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-amber-950 font-extrabold px-6 py-3 shadow-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+              >
+                <span>Tear Open Pack</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleViewInGrid}
+                className="min-h-[44px] inline-flex items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-gray-100 font-semibold px-4 py-3 border border-gray-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                Open All in Grid
+              </button>
+            </div>
+          </div>
+        )}
+
+        {brewekStage === 'stack' && currentCard && (
+          <div className="flex flex-col items-center gap-5 mb-8">
+            <div className="flex items-center justify-between w-full max-w-[320px] text-xs font-semibold text-gray-300">
+              <span>Card {stackCursor + 1} of {results.length}</span>
+              <button
+                type="button"
+                onClick={handleViewInGrid}
+                className="underline hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white rounded"
+              >
+                Switch to Grid View
+              </button>
+            </div>
+
+            <div
+              ref={cardStageRef}
+              onPointerDown={handleCardPointerDown}
+              onPointerMove={handleCardPointerMove}
+              onPointerUp={handleCardPointerEnd}
+              onPointerCancel={handleCardPointerEnd}
+              style={{
+                touchAction: 'pan-y',
+                transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.04}deg)`,
+                transition: isDraggingCard ? 'none' : 'transform 0.2s ease-out',
+              }}
+              className="relative w-full max-w-[240px] sm:max-w-[260px] select-none cursor-grab active:cursor-grabbing"
+            >
+              {/* Layered deck cards peeking beneath */}
+              {stackCursor < results.length - 2 && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 translate-x-3.5 translate-y-3 -rotate-2 bg-amber-200/15 border border-amber-300/20 pointer-events-none"
+                  style={{ clipPath: FUT_SHAPE }}
+                />
+              )}
+              {hasNextInStack && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 translate-x-2 translate-y-1.5 rotate-2 bg-amber-200/25 border border-amber-300/35 pointer-events-none"
+                  style={{ clipPath: FUT_SHAPE }}
+                />
+              )}
+              <BulkResultCard
+                text={currentCard.text}
+                itemIndex={currentCard.index}
+                cardPosition={stackCursor}
+                isOpen={isCurrentCardOpen}
+                isWild={stackCursor === wildIndex}
+                isDisabled={disabledSet.has(currentCard.index)}
+                effectsEnabled={effectsEnabled}
+                onReveal={reveal}
+                onToggleDisable={onToggleDisable}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {isCurrentCardOpen ? (
+                <button
+                  type="button"
+                  onClick={handleNextInStack}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-bold px-6 py-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
+                >
+                  <span>{hasNextInStack ? `Next Card (${stackCursor + 2}/${results.length})` : 'View All in Grid'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => reveal(stackCursor, cardStageRef.current)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-amber-950 font-extrabold px-6 py-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                >
+                  <span>Reveal Card {stackCursor + 1}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleViewInGrid}
+                className="min-h-[44px] inline-flex items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-gray-100 font-semibold px-4 py-3 border border-gray-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                Open All in Grid
+              </button>
+            </div>
+          </div>
+        )}
+
+        {brewekStage === 'grid' && (
+          <>
+            {openMode === 'brewek' && !allRevealed && (
+              <div className="flex justify-center mb-4">
+                <button
+                  type="button"
+                  onClick={() => setBrewekStage('stack')}
+                  className="min-h-[44px] inline-flex items-center justify-center rounded-xl bg-gray-700 hover:bg-gray-600 text-gray-100 text-sm font-semibold px-4 py-2 border border-gray-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  Back to Stack Swipe ({revealed.size}/{results.length})
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 lg:gap-6 mb-8">
+              {results.map(({ text, index }, i) => (
+                <BulkResultCard
+                  key={i}
+                  text={text}
+                  itemIndex={index}
+                  cardPosition={i}
+                  isOpen={revealed.has(i)}
+                  isWild={i === wildIndex}
+                  isDisabled={disabledSet.has(index)}
+                  effectsEnabled={effectsEnabled}
+                  onReveal={reveal}
+                  onToggleDisable={onToggleDisable}
+                />
+              ))}
+            </div>
+          </>
+        )}
 
         <div className="mb-3">
           {allDisabled ? (

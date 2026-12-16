@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
-import BulkResultModal from '@/components/BulkResultModal';
+import BulkResultModal, { type BulkOpenMode } from '@/components/BulkResultModal';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import WheelCanvas, { WHEEL_SHAPES, type WheelShape } from '@/components/WheelCanvas';
 import ListManager from '@/components/ListManager';
@@ -93,6 +93,7 @@ export default function Home() {
   // ?bulk=N: one spin yields N results, each opened by click
   const [bulkEnabled, setBulkEnabled] = useLocalStorage<boolean>('bulkEnabled', false);
   const [bulkCount, setBulkCount] = useLocalStorage<number>('bulkCount', 5);
+  const [bulkMode, setBulkMode] = useLocalStorage<BulkOpenMode>('bulkMode', 'standard');
   const [urlBulk] = useState<number | null>(() => {
     if (typeof window === 'undefined') return null;
     const n = parseInt(new URLSearchParams(window.location.search).get('bulk') ?? '', 10);
@@ -464,6 +465,43 @@ export default function Home() {
                   className="w-20 bg-gray-700 border border-gray-600 rounded-lg px-2 py-1 text-white disabled:opacity-50"
                 />
               </div>
+              <div className="mt-3 pt-3 border-t border-gray-700/80">
+                <div className="flex items-center justify-between gap-3">
+                  <span id="bulk-open-mode-label" className="text-gray-300 text-sm">
+                    Open mode
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby="bulk-open-mode-label"
+                    className="grid grid-cols-2 gap-1.5 rounded-lg bg-gray-900/60 p-1 border border-gray-700"
+                  >
+                    {([
+                      ['standard', 'Standar'],
+                      ['brewek', 'Brewek'],
+                    ] as const).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        disabled={!bulkOn}
+                        aria-pressed={bulkMode === mode}
+                        onClick={() => setBulkMode(mode)}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 ${
+                          bulkMode === mode
+                            ? 'bg-blue-600 text-white shadow'
+                            : 'text-gray-300 hover:bg-gray-700/80'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-gray-400 text-xs mt-1.5">
+                  {bulkMode === 'brewek'
+                    ? 'Brewek: robek kemasan pack terlebih dahulu, lalu buka kartu satu per satu.'
+                    : 'Standar: langsung tampilkan semua kartu di grid untuk dibuka.'}
+                </p>
+              </div>
             </div>
 
             <div className="bg-gray-800/50 backdrop-blur-sm rounded-xl p-6 border border-gray-700">
@@ -543,6 +581,7 @@ export default function Home() {
           onDisableAll={handleBulkDisableAll}
           onEnableAll={handleBulkEnableAll}
           canSpinAgain={wheelItems.length >= 2}
+          openMode={bulkMode}
           effectsEnabled={effectsEnabled}
           onClose={() => setBulkResults(null)}
           onSpinAgain={() => {
