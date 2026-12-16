@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import Link from 'next/link';
 import BulkResultModal, { type BulkOpenMode } from '@/components/BulkResultModal';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import WheelCanvas, { WHEEL_SHAPES, type WheelShape } from '@/components/WheelCanvas';
@@ -11,9 +12,12 @@ import ColorPicker from '@/components/ColorPicker';
 import { DEFAULT_COLORS } from '@/utils/colors';
 import {
   createDefaultWheelList,
+  disableKeysInLists,
+  enableKeysInLists,
   getCombinedWheelItems,
   makeWheelItemKey,
   parseWheelItemKey,
+  toggleItemDisabledInLists,
   type CombinedWheelRef,
   type WheelList,
 } from '@/utils/wheelUtils';
@@ -94,6 +98,28 @@ export default function Home() {
   const [bulkEnabled, setBulkEnabled] = useLocalStorage<boolean>('bulkEnabled', false);
   const [bulkCount, setBulkCount] = useLocalStorage<number>('bulkCount', 5);
   const [bulkMode, setBulkMode] = useLocalStorage<BulkOpenMode>('bulkMode', 'standard');
+  const [isTabletOrDesktop, setIsTabletOrDesktop] = useState(false);
+
+  useEffect(() => {
+    const checkViewport = () => {
+      if (typeof window.matchMedia === 'function') {
+        setIsTabletOrDesktop(window.matchMedia('(min-width: 768px)').matches);
+      } else {
+        setIsTabletOrDesktop(window.innerWidth >= 768);
+      }
+    };
+    checkViewport();
+    if (typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(min-width: 768px)');
+      mql.addEventListener('change', checkViewport);
+      return () => mql.removeEventListener('change', checkViewport);
+    }
+    window.addEventListener('resize', checkViewport);
+    return () => window.removeEventListener('resize', checkViewport);
+  }, []);
+
+  const effectiveBulkMode: BulkOpenMode =
+    bulkMode === 'slot' && !isTabletOrDesktop ? 'standard' : bulkMode;
   const [urlBulk] = useState<number | null>(() => {
     if (typeof window === 'undefined') return null;
     const n = parseInt(new URLSearchParams(window.location.search).get('bulk') ?? '', 10);
@@ -104,6 +130,7 @@ export default function Home() {
   const bulkOn = urlActive || bulkEnabled;
   const bulkShown = urlActive ? urlBulk! : bulkCount;
   const bulk = bulkOn ? bulkShown : 1;
+  const isSlotModeActive = bulkOn && effectiveBulkMode === 'slot';
   const toggleBulk = () => {
     setUrlActive(false);
     setBulkEnabled(!bulkOn);
@@ -132,8 +159,11 @@ export default function Home() {
           text: safeLists.find((l) => l.id === ref.listId)?.items[ref.itemIndex] ?? winnerText,
           index: ref.key,
         }));
-        setBulkResults(all);
         setHistory((prev) => [...all.map((r) => ({ winner: r.text, timestamp: Date.now() })), ...prev]);
+        if (effectiveBulkMode === 'slot') {
+          return;
+        }
+        setBulkResults(all);
         return;
       }
 
@@ -141,7 +171,7 @@ export default function Home() {
       setShowModal(true);
       setHistory((prev) => [{ winner: winnerText, timestamp: Date.now() }, ...prev]);
     },
-    [setHistory, wheelMapping, bulk, safeLists]
+    [setHistory, wheelMapping, bulk, safeLists, effectiveBulkMode]
   );
 
   // List update helpers
@@ -168,14 +198,15 @@ export default function Home() {
 
   const toggleDisableInList = useCallback(
     (listId: string, itemIndex: number) => {
-      updateListById(listId, (list) => ({
-        ...list,
-        disabledIndices: list.disabledIndices.includes(itemIndex)
-          ? list.disabledIndices.filter((i) => i !== itemIndex)
-          : [...list.disabledIndices, itemIndex],
-      }));
+      setLists((prev) =>
+        toggleItemDisabledInLists(
+          prev.length > 0 ? prev : [createDefaultWheelList()],
+          listId,
+          itemIndex
+        )
+      );
     },
-    [updateListById]
+    [setLists]
   );
 
   const removeItemFromList = useCallback(
@@ -274,22 +305,8 @@ export default function Home() {
 
   const handleBulkDisableAll = useCallback(
     (keys: string[]) => {
-      const byList = new Map<string, number[]>();
-      for (const key of keys) {
-        const parsed = parseWheelItemKey(key);
-        if (!parsed) continue;
-        byList.set(parsed.listId, [...(byList.get(parsed.listId) ?? []), parsed.itemIndex]);
-      }
-      if (byList.size === 0) return;
       setLists((prev) =>
-        (prev.length > 0 ? prev : [createDefaultWheelList()]).map((list) => {
-          const toDisable = byList.get(list.id);
-          if (!toDisable) return list;
-          return {
-            ...list,
-            disabledIndices: [...new Set([...list.disabledIndices, ...toDisable])],
-          };
-        })
+        disableKeysInLists(prev.length > 0 ? prev : [createDefaultWheelList()], keys)
       );
     },
     [setLists]
@@ -297,24 +314,8 @@ export default function Home() {
 
   const handleBulkEnableAll = useCallback(
     (keys: string[]) => {
-      const byList = new Map<string, Set<number>>();
-      for (const key of keys) {
-        const parsed = parseWheelItemKey(key);
-        if (!parsed) continue;
-        const set = byList.get(parsed.listId) ?? new Set<number>();
-        set.add(parsed.itemIndex);
-        byList.set(parsed.listId, set);
-      }
-      if (byList.size === 0) return;
       setLists((prev) =>
-        (prev.length > 0 ? prev : [createDefaultWheelList()]).map((list) => {
-          const toEnable = byList.get(list.id);
-          if (!toEnable) return list;
-          return {
-            ...list,
-            disabledIndices: list.disabledIndices.filter((i) => !toEnable.has(i)),
-          };
-        })
+        enableKeysInLists(prev.length > 0 ? prev : [createDefaultWheelList()], keys)
       );
     },
     [setLists]
@@ -354,14 +355,34 @@ export default function Home() {
             spinDuration={spinDuration}
             effectsEnabled={effectsEnabled}
             shape={shape}
+            disabled={isSlotModeActive}
             containerRef={wheelContainerRef}
           />
+          {isSlotModeActive && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none px-4">
+              <div className="pointer-events-auto max-w-sm rounded-2xl border border-amber-400/50 bg-gray-900/95 p-5 text-center shadow-2xl">
+                <p className="text-base font-extrabold text-amber-300 mb-1">
+                  🎰 Slot Mode Active
+                </p>
+                <p className="text-xs text-gray-200 mb-4">
+                  Roulette spin is disabled while Slot mode is selected.
+                </p>
+                <Link
+                  href="/slot"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 px-5 py-2.5 text-sm font-extrabold text-slate-950 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                >
+                  <span>Open Slot Machine</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            </div>
+          )}
           <div className="absolute bottom-0 left-1/2 -translate-x-1/2 z-10 flex gap-1 rounded-full bg-gray-900/70 p-1">
             {WHEEL_SHAPES.map((s) => (
               <button
                 key={s}
                 type="button"
-                disabled={isSpinning}
+                disabled={isSpinning || isSlotModeActive}
                 aria-pressed={shape === s}
                 onClick={() => setShape(s)}
                 className={`px-3 py-1 rounded-full text-sm capitalize disabled:opacity-50 ${shape === s ? 'bg-pink-500 text-white' : 'text-gray-300 hover:bg-gray-700'}`}
@@ -466,41 +487,65 @@ export default function Home() {
                 />
               </div>
               <div className="mt-3 pt-3 border-t border-gray-700/80">
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span id="bulk-open-mode-label" className="text-gray-300 text-sm">
                     Open mode
                   </span>
                   <div
                     role="group"
                     aria-labelledby="bulk-open-mode-label"
-                    className="grid grid-cols-2 gap-1.5 rounded-lg bg-gray-900/60 p-1 border border-gray-700"
+                    className="grid grid-cols-3 gap-1 rounded-lg bg-gray-900/60 p-1 border border-gray-700"
                   >
                     {([
                       ['standard', 'Standar'],
                       ['brewek', 'Brewek'],
-                    ] as const).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        disabled={!bulkOn}
-                        aria-pressed={bulkMode === mode}
-                        onClick={() => setBulkMode(mode)}
-                        className={`min-h-[44px] px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 ${
-                          bulkMode === mode
-                            ? 'bg-blue-600 text-white shadow'
-                            : 'text-gray-300 hover:bg-gray-700/80'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
+                      ['slot', 'Slot'],
+                    ] as const).map(([mode, label]) => {
+                      const isSlotDisabled = mode === 'slot' && !isTabletOrDesktop;
+                      const isSelected = effectiveBulkMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={!bulkOn || isSlotDisabled}
+                          aria-pressed={isSelected}
+                          title={isSlotDisabled ? 'Slot mode is available on tablet and desktop only' : undefined}
+                          onClick={() => setBulkMode(mode)}
+                          className={`min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 ${
+                            isSelected
+                              ? 'bg-blue-600 text-white shadow'
+                              : 'text-gray-300 enabled:hover:bg-gray-700/80'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
                 <p className="text-gray-400 text-xs mt-1.5">
-                  {bulkMode === 'brewek'
+                  {effectiveBulkMode === 'brewek'
                     ? 'Brewek: robek kemasan pack terlebih dahulu, lalu buka kartu satu per satu.'
-                    : 'Standar: langsung tampilkan semua kartu di grid untuk dibuka.'}
+                    : effectiveBulkMode === 'slot'
+                      ? 'Slot: spin roulette dinonaktifkan. Buka halaman Mesin Slot untuk mengundi dari list terpilih.'
+                      : 'Standar: langsung tampilkan semua kartu di grid untuk dibuka.'}
                 </p>
+                {effectiveBulkMode === 'slot' && isTabletOrDesktop && (
+                  <div className="mt-2">
+                    <Link
+                      href="/slot"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:text-blue-200 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 rounded"
+                    >
+                      <span>Buka halaman Slot</span>
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  </div>
+                )}
+                {!isTabletOrDesktop && (
+                  <p className="text-amber-300/90 text-xs mt-1" role="note">
+                    Mode Slot hanya tersedia di tablet dan desktop (nonaktif di HP).
+                  </p>
+                )}
               </div>
             </div>
 
@@ -581,7 +626,7 @@ export default function Home() {
           onDisableAll={handleBulkDisableAll}
           onEnableAll={handleBulkEnableAll}
           canSpinAgain={wheelItems.length >= 2}
-          openMode={bulkMode}
+          openMode={effectiveBulkMode === 'slot' ? 'standard' : effectiveBulkMode}
           effectsEnabled={effectsEnabled}
           onClose={() => setBulkResults(null)}
           onSpinAgain={() => {

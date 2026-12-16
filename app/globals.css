@@ -159,11 +159,20 @@ body {
   animation: pack-hover 2.4s ease-in-out infinite;
 }
 
+@keyframes slot-reel-spin {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-50%); }
+}
+.animate-slot-reel {
+  animation: slot-reel-spin 0.18s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-slide-in,
   .animate-scale-in,
   .animate-wild-shake,
   .animate-pack-hover,
+  .animate-slot-reel,
   .holo-anim::before,
   .holo-anim::after {
     animation: none !important;

@@ -65,6 +65,16 @@ describe('components/WheelCanvas', () => {
         expect(defaultProps.setIsSpinning).not.toHaveBeenCalled();
     });
 
+    it('should NOT spin when disabled is true even with >= 2 items', () => {
+        const { container } = render(
+            <WheelCanvas {...defaultProps} disabled={true} />
+        );
+        const canvas = container.querySelector('canvas')!;
+        expect(canvas).toHaveAttribute('aria-disabled', 'true');
+        fireEvent.click(canvas);
+        expect(defaultProps.setIsSpinning).not.toHaveBeenCalled();
+    });
+
     // ─── Overlay message ─────────────────────────────────────
 
     it('should show "Add at least 2 items" overlay when 1 item', () => {

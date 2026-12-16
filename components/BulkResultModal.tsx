@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
+import {
+  BulkDisableControls,
+  BulkResultCard,
+  FUT_CARD_SHAPE,
+  type BulkOpenMode,
+  type BulkResultItem,
+} from './BulkResultCard';
 
-export type BulkOpenMode = 'standard' | 'brewek';
-
-export interface BulkResultItem<T extends string | number = number | string> {
-  text: string;
-  index: T;
-}
+export type { BulkOpenMode, BulkResultItem };
 
 interface BulkResultModalProps<T extends string | number = number | string> {
   results: BulkResultItem<T>[];
@@ -17,52 +19,13 @@ interface BulkResultModalProps<T extends string | number = number | string> {
   onDisableAll: (indices: T[]) => void;
   onEnableAll?: (indices: T[]) => void;
   canSpinAgain?: boolean;
-  openMode?: BulkOpenMode;
+  openMode?: Exclude<BulkOpenMode, 'slot'>;
   effectsEnabled: boolean;
   onClose: () => void;
   onSpinAgain: () => void;
 }
 
-const FUT_SHAPE = 'polygon(0 5%, 8% 4%, 15% 0, 85% 0, 92% 4%, 100% 5%, 100% 82%, 50% 100%, 0 82%)';
 const SWIPE_THRESHOLD_PX = 75;
-
-function EyeOffIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-3.5 w-3.5 shrink-0"
-    >
-      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-      <line x1="1" y1="1" x2="23" y2="23" />
-    </svg>
-  );
-}
-
-function EyeOnIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="h-3.5 w-3.5 shrink-0"
-    >
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
 
 function PackEmblem() {
   return (
@@ -77,161 +40,6 @@ function PackEmblem() {
       <circle cx="33" cy="30" r="8" stroke="currentColor" strokeWidth="2.5" fill="rgba(15,23,42,0.9)" />
       <path d="M33 22v16M25 30h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
-  );
-}
-
-interface BulkResultCardProps<T extends string | number> {
-  text: string;
-  itemIndex: T;
-  cardPosition: number;
-  isOpen: boolean;
-  isWild: boolean;
-  isDisabled: boolean;
-  effectsEnabled: boolean;
-  onReveal: (cardPosition: number, sourceEl: HTMLElement) => void;
-  onToggleDisable: (index: T) => void;
-}
-
-/** Single FUT-styled bulk result card with front '?' face and revealed back face. */
-function BulkResultCard<T extends string | number>({
-  text,
-  itemIndex,
-  cardPosition,
-  isOpen,
-  isWild,
-  isDisabled,
-  effectsEnabled,
-  onReveal,
-  onToggleDisable,
-}: BulkResultCardProps<T>) {
-  // FUT-style card outline; the outer layer is the border colour, the inner one the fill
-  const outer = 'absolute inset-0 p-[3px]';
-  const inner = 'relative w-full h-full flex flex-col items-center justify-center gap-1.5 px-3 pt-4 pb-[22%] text-center';
-  const shape = { clipPath: FUT_SHAPE };
-  const outerBg = isDisabled
-    ? 'bg-slate-500'
-    : isWild
-      ? 'bg-amber-300'
-      : 'bg-amber-200';
-  const backInnerBg = isDisabled
-    ? isWild
-      ? 'linear-gradient(160deg, #1e293b, #0f172a 60%, #090d16)'
-      : 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
-    : isWild
-      ? 'linear-gradient(135deg, transparent 55%, rgba(96,165,250,0.45) 70%, transparent 82%), linear-gradient(60deg, transparent 60%, rgba(147,197,253,0.35) 75%, transparent 88%), linear-gradient(160deg, #0a1240, #1d3a9e 50%, #0a1a5c)'
-      : 'linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)';
-
-  return (
-    <div
-      className={`aspect-[5/8] w-full ${isOpen && isWild && !isDisabled && effectsEnabled ? 'animate-wild-shake' : ''}`}
-      style={{ perspective: '1000px' }}
-    >
-      <div
-        className="relative w-full h-full"
-        style={{
-          transformStyle: 'preserve-3d',
-          transition: effectsEnabled ? 'transform 0.7s' : 'none',
-          transform: isOpen ? 'rotateY(180deg)' : 'none',
-        }}
-      >
-        {/* front: closed card, identical for every card (gold, with disabled indicator if disabled before flip) */}
-        <button
-          type="button"
-          onClick={(e) => onReveal(cardPosition, e.currentTarget)}
-          tabIndex={isOpen ? -1 : 0}
-          aria-label={`Open result ${cardPosition + 1}${isDisabled ? ' (disabled on wheel)' : ''}`}
-          className={`${outer} ${isDisabled ? 'bg-slate-500' : 'bg-amber-200'} hover:scale-105 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300`}
-          style={{ ...shape, backfaceVisibility: 'hidden', pointerEvents: isOpen ? 'none' : 'auto' }}
-        >
-          <div
-            className={`${inner} ${isDisabled ? 'text-slate-200' : 'text-amber-900/70'} text-6xl font-extrabold`}
-            style={{
-              ...shape,
-              background: isDisabled
-                ? 'linear-gradient(160deg, #4b5563, #374151 55%, #1f2937)'
-                : 'linear-gradient(120deg, transparent 38%, rgba(194,120,30,0.55) 42%, rgba(255,230,150,0.7) 48%, transparent 52%), linear-gradient(160deg, #f8e9b0, #e7c56e 55%, #c99a3e)',
-            }}
-          >
-            <span>?</span>
-            {isDisabled && (
-              <span className="rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
-                Disabled
-              </span>
-            )}
-          </div>
-        </button>
-
-        {/* back: revealed result */}
-        <div
-          className={`${outer} ${outerBg}`}
-          style={{
-            ...shape,
-            backfaceVisibility: 'hidden',
-            transform: 'rotateY(180deg)',
-            pointerEvents: isOpen ? 'auto' : 'none',
-            visibility: isOpen ? 'visible' : 'hidden',
-          }}
-        >
-          <div
-            className={`${inner} font-extrabold break-words ${
-              isDisabled
-                ? 'text-slate-200'
-                : isWild
-                  ? `holo text-amber-300 ${effectsEnabled ? 'holo-anim' : ''}`
-                  : 'text-amber-950'
-            }`}
-            style={{ ...shape, background: backInnerBg }}
-          >
-            {isWild && (
-              <>
-                <span className={`shrink-0 text-2xl sm:text-3xl leading-none ${isDisabled ? 'text-slate-300' : ''}`}>
-                  CIHUY
-                </span>
-                <span className={`shrink-0 text-[11px] tracking-widest uppercase ${isDisabled ? 'text-slate-400' : ''}`}>
-                  ★ Wild ★
-                </span>
-              </>
-            )}
-            {isDisabled && (
-              <span className="shrink-0 inline-flex items-center rounded-md bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200 border border-amber-300/30">
-                Disabled
-              </span>
-            )}
-            <div
-              data-testid={`bulk-card-text-${cardPosition}`}
-              tabIndex={isOpen ? 0 : -1}
-              className={`w-full min-h-0 overflow-y-auto overscroll-contain px-1 text-center break-words text-sm sm:text-base lg:text-lg leading-tight uppercase rounded focus-visible:outline-2 focus-visible:outline-offset-1 ${
-                isWild
-                  ? `max-h-[3.75rem] sm:max-h-[4.25rem] border-y py-1 ${
-                      isDisabled ? 'border-slate-500/50 focus-visible:outline-slate-300' : 'border-amber-300/60 focus-visible:outline-amber-300'
-                    }`
-                  : `max-h-[5.5rem] sm:max-h-[6.25rem] ${
-                      isDisabled ? 'focus-visible:outline-slate-300' : 'focus-visible:outline-amber-950'
-                    }`
-              } ${isDisabled ? 'line-through text-slate-200' : ''}`}
-            >
-              {text}
-            </div>
-            <button
-              type="button"
-              onClick={() => onToggleDisable(itemIndex)}
-              aria-pressed={isDisabled}
-              aria-label={isDisabled ? `Enable ${text} on wheel` : `Disable ${text} from wheel`}
-              className={`shrink-0 min-h-[40px] sm:min-h-[44px] w-full max-w-[132px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                isDisabled
-                  ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border-emerald-400/50 focus-visible:outline-emerald-300'
-                  : isWild
-                    ? 'bg-amber-300/15 hover:bg-amber-300/25 text-amber-200 border-amber-300/45 focus-visible:outline-amber-300'
-                    : 'bg-amber-950/15 hover:bg-amber-950/25 text-amber-950 border-amber-950/35 focus-visible:outline-amber-950'
-              }`}
-            >
-              {isDisabled ? <EyeOnIcon /> : <EyeOffIcon />}
-              <span>{isDisabled ? 'Enable' : 'Disable'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -275,22 +83,8 @@ export default function BulkResultModal<T extends string | number = number | str
 
   const uniqueResultIndices = Array.from(new Set(results.map((r) => r.index)));
   const disabledSet = new Set(disabledIndices);
-  const disabledInBulkIndices = uniqueResultIndices.filter((idx) => disabledSet.has(idx));
-  const activeInBulkIndices = uniqueResultIndices.filter((idx) => !disabledSet.has(idx));
-  const disabledInBulkCount = disabledInBulkIndices.length;
-  const activeInBulkCount = activeInBulkIndices.length;
-  const allDisabled = uniqueResultIndices.length > 0 && activeInBulkCount === 0;
-  const partiallyDisabled = disabledInBulkCount > 0 && activeInBulkCount > 0;
-  const unrevealedCount = Math.max(0, results.length - revealed.size);
-  const allRevealed = results.length > 0 && unrevealedCount === 0;
-
-  const handleEnableAllBulk = () => {
-    if (onEnableAll) {
-      onEnableAll(disabledInBulkIndices);
-    } else {
-      disabledInBulkIndices.forEach((idx) => onToggleDisable(idx));
-    }
-  };
+  const disabledInBulkCount = uniqueResultIndices.filter((idx) => disabledSet.has(idx)).length;
+  const allRevealed = results.length > 0 && revealed.size >= results.length;
 
   const fireCardConfetti = (i: number, sourceEl?: HTMLElement | null) => {
     if (!effectsEnabled) return;
@@ -355,7 +149,6 @@ export default function BulkResultModal<T extends string | number = number | str
     }
   };
 
-  // Switch to grid view without revealing unswiped cards
   const handleViewInGrid = () => {
     setBrewekStage('grid');
   };
@@ -448,7 +241,6 @@ export default function BulkResultModal<T extends string | number = number | str
                 effectsEnabled ? 'animate-pack-hover' : ''
               }`}
             >
-              {/* Top foil crimp + peeling tear strip */}
               <div
                 className="relative shrink-0 bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-amber-950 transition-transform"
                 style={{
@@ -462,7 +254,6 @@ export default function BulkResultModal<T extends string | number = number | str
                     <span>Tear Strip</span>
                     <span>{tearProgress}%</span>
                   </div>
-                  {/* Custom foil zipper track driven by invisible accessible range input */}
                   <div className="relative h-7 rounded-full bg-amber-950/20 border border-amber-950/30 overflow-hidden flex items-center">
                     <div
                       className="h-full bg-gradient-to-r from-amber-500/70 to-yellow-100/90 transition-[width] duration-75"
@@ -494,14 +285,12 @@ export default function BulkResultModal<T extends string | number = number | str
                 </div>
               </div>
 
-              {/* Glowing seam revealed as the top flap is pulled */}
               <div
                 aria-hidden="true"
                 className="h-1 w-full bg-gradient-to-r from-transparent via-amber-200 to-transparent transition-opacity"
                 style={{ opacity: tearProgress > 0 ? Math.min(1, tearProgress / 60) : 0 }}
               />
 
-              {/* Pack artwork body */}
               <div
                 className="relative flex-1 flex flex-col items-center justify-between px-5 py-5 text-center"
                 style={{
@@ -530,7 +319,6 @@ export default function BulkResultModal<T extends string | number = number | str
                 </div>
               </div>
 
-              {/* Bottom foil crimp */}
               <div
                 className="h-3.5 w-full shrink-0 bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-400 opacity-85"
                 style={crimpPattern}
@@ -582,19 +370,18 @@ export default function BulkResultModal<T extends string | number = number | str
               }}
               className="relative w-full max-w-[240px] sm:max-w-[260px] select-none cursor-grab active:cursor-grabbing"
             >
-              {/* Layered deck cards peeking beneath */}
               {stackCursor < results.length - 2 && (
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 translate-x-3.5 translate-y-3 -rotate-2 bg-amber-200/15 border border-amber-300/20 pointer-events-none"
-                  style={{ clipPath: FUT_SHAPE }}
+                  style={{ clipPath: FUT_CARD_SHAPE }}
                 />
               )}
               {hasNextInStack && (
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 translate-x-2 translate-y-1.5 rotate-2 bg-amber-200/25 border border-amber-300/35 pointer-events-none"
-                  style={{ clipPath: FUT_SHAPE }}
+                  style={{ clipPath: FUT_CARD_SHAPE }}
                 />
               )}
               <BulkResultCard
@@ -671,55 +458,15 @@ export default function BulkResultModal<T extends string | number = number | str
           </>
         )}
 
-        <div className="mb-3">
-          {allDisabled ? (
-            <button
-              type="button"
-              onClick={handleEnableAllBulk}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-emerald-600/20 hover:bg-emerald-600/30 active:scale-[0.99] text-emerald-200 px-6 py-3 rounded-xl font-bold border border-emerald-400/40 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-            >
-              <EyeOnIcon />
-              <span>Re-enable All Results ({uniqueResultIndices.length})</span>
-            </button>
-          ) : partiallyDisabled ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                disabled={!allRevealed}
-                aria-describedby={!allRevealed ? 'bulk-disable-lock-hint' : undefined}
-                onClick={() => onDisableAll(activeInBulkIndices)}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 enabled:hover:bg-amber-500/25 enabled:active:scale-[0.99] disabled:bg-gray-700/60 disabled:border-gray-600 disabled:text-slate-300 disabled:opacity-65 text-amber-300 px-5 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-              >
-                <EyeOffIcon />
-                <span>Disable Remaining ({activeInBulkCount})</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleEnableAllBulk}
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-emerald-600/20 hover:bg-emerald-600/30 active:scale-[0.99] text-emerald-200 px-5 py-3 rounded-xl font-bold border border-emerald-400/40 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
-              >
-                <EyeOnIcon />
-                <span>Re-enable Disabled ({disabledInBulkCount})</span>
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={!allRevealed}
-              aria-describedby={!allRevealed ? 'bulk-disable-lock-hint' : undefined}
-              onClick={() => onDisableAll(activeInBulkIndices)}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 bg-amber-500/15 enabled:hover:bg-amber-500/25 enabled:active:scale-[0.99] disabled:bg-gray-700/60 disabled:border-gray-600 disabled:text-slate-300 disabled:opacity-65 text-amber-300 px-6 py-3 rounded-xl font-bold border border-amber-400/35 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
-            >
-              <EyeOffIcon />
-              <span>Disable All Results ({uniqueResultIndices.length})</span>
-            </button>
-          )}
-          {!allDisabled && !allRevealed && (
-            <p id="bulk-disable-lock-hint" className="text-gray-300 text-xs text-center mt-2" role="status">
-              Open all {results.length} cards to enable Disable All ({unrevealedCount} remaining).
-            </p>
-          )}
-        </div>
+        <BulkDisableControls
+          resultsCount={results.length}
+          revealedCount={revealed.size}
+          uniqueResultIndices={uniqueResultIndices}
+          disabledSet={disabledSet}
+          onToggleDisable={onToggleDisable}
+          onDisableAll={onDisableAll}
+          onEnableAll={onEnableAll}
+        />
 
         <button
           type="button"

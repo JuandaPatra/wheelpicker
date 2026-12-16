@@ -35,6 +35,7 @@ interface WheelCanvasProps {
   spinDuration?: SpinDuration;
   effectsEnabled: boolean;
   shape?: WheelShape;
+  disabled?: boolean;
   containerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -57,6 +58,7 @@ export default function WheelCanvas({
   spinDuration = 'normal',
   effectsEnabled,
   shape = 'classic',
+  disabled = false,
   containerRef
 }: WheelCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -574,13 +576,15 @@ export default function WheelCanvas({
 
   // Handle click to spin
   const handleClick = () => {
-    if (isSpinning || items.length < 2) return;
+    if (disabled || isSpinning || items.length < 2) return;
 
     // Random velocity with duration-based boost
     const boost = spinDuration === 'epic' ? 0.4 : (spinDuration === 'long' ? 0.2 : 0);
     velocityRef.current = 0.4 + Math.random() * 0.3 + boost;
     setIsSpinning(true);
   };
+
+  const isWheelLocked = disabled || items.length < 2;
 
   return (
     <div className="relative">
@@ -589,11 +593,17 @@ export default function WheelCanvas({
         width={canvasSize}
         height={canvasSize}
         onClick={handleClick}
-        className={`cursor-pointer transition-transform ${isSpinning ? 'cursor-wait' : (effectsEnabled ? 'hover:scale-[1.02]' : '')
-          } ${items.length < 2 ? 'opacity-75 cursor-not-allowed' : ''}`}
+        aria-disabled={isWheelLocked}
+        className={`transition-transform ${
+          isWheelLocked
+            ? 'opacity-60 cursor-not-allowed'
+            : isSpinning
+              ? 'cursor-wait'
+              : `cursor-pointer ${effectsEnabled ? 'hover:scale-[1.02]' : ''}`
+        }`}
         style={{ maxWidth: '100%', height: 'auto', transform: 'translateZ(0)', willChange: 'transform' }}
       />
-      {items.length < 2 && items.length > 0 && (
+      {!disabled && items.length < 2 && items.length > 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="bg-black/70 text-white px-4 py-2 rounded-lg text-sm">
             Add at least 2 items to spin
