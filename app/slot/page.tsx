@@ -187,7 +187,7 @@ export default function SlotPage() {
     fireCardConfetti(i, sourceEl);
   };
 
-  const handleSlotRevealIndices = (indices: number[]) => {
+  const handleSlotRevealIndices = (indices: number[], sourceEl?: HTMLElement | null) => {
     freezeCurrentBatchIfNeeded();
     setRevealedState((prev) => {
       const base = prev.sig === selectionSig ? prev.set : new Set<number>();
@@ -196,7 +196,7 @@ export default function SlotPage() {
       return { sig: selectionSig, set: next };
     });
     if (indices.includes(wildIndex)) {
-      fireCardConfetti(wildIndex, null);
+      fireCardConfetti(wildIndex, sourceEl);
     }
   };
 
@@ -370,7 +370,7 @@ export default function SlotPage() {
                 <p className="text-gray-300 text-sm text-center mb-5">
                   Opened {revealed.size} of {slotResults.length}.{' '}
                   {viewStage === 'slot'
-                    ? `Pull the lever to reveal up to ${reelCount} results per pull.`
+                    ? `Pull the lever to draw up to ${reelCount} cards, then click each card to reveal.`
                     : 'Click a closed card to reveal.'}
                   {disabledInBulkCount > 0 && (
                     <span className="ml-2 inline-flex items-center rounded-md bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300 border border-amber-400/30">

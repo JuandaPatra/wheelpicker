@@ -23,7 +23,7 @@ describe('components/SlotResultMachine', () => {
     expect(clampSlotReelCount(8)).toBe(5);
   });
 
-  it('supports 3, 4, and 5 reels and draws unique unrevealed indices via Fisher-Yates shuffle', () => {
+  it('keeps drawn reel cards hidden after pulling lever until each card is clicked', () => {
     const onRevealIndices = jest.fn();
     const onToggleDisable = jest.fn();
     const onViewGrid = jest.fn();
@@ -69,16 +69,27 @@ describe('components/SlotResultMachine', () => {
     expect(screen.getByText('Slot Machine (5 Reels)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Pull Lever \(5 of 5 remaining\)/i }));
 
-    expect(onRevealIndices).toHaveBeenCalledTimes(1);
-    const drawnIndices = onRevealIndices.mock.calls[0][0] as number[];
-    expect(drawnIndices).toHaveLength(5);
-    expect(new Set(drawnIndices).size).toBe(5);
-    expect([...drawnIndices].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+    // Pulling lever must NOT reveal cards yet; it lands 5 clickable hidden cards
+    expect(onRevealIndices).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Tap 5 hidden cards to reveal' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Pull slot lever' })).toBeDisabled();
+
+    const revealedIndices: number[] = [];
+    for (let col = 0; col < 5; col++) {
+      const cardBtn = screen.getByTestId(`slot-reveal-card-${col}`);
+      fireEvent.click(cardBtn);
+      const lastCall = onRevealIndices.mock.calls[onRevealIndices.mock.calls.length - 1][0] as number[];
+      revealedIndices.push(lastCall[0]);
+    }
+
+    expect(onRevealIndices).toHaveBeenCalledTimes(5);
+    expect(new Set(revealedIndices).size).toBe(5);
+    expect([...revealedIndices].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
 
     rerender(
       <SlotResultMachine
         results={results}
-        revealed={new Set(drawnIndices)}
+        revealed={new Set(revealedIndices)}
         wildIndex={2}
         disabledSet={new Set()}
         effectsEnabled={false}
@@ -98,14 +109,14 @@ describe('components/SlotResultMachine', () => {
     expect(onViewGrid).toHaveBeenCalledTimes(1);
   });
 
-  it('spins a fresh batch immediately via machineRef.spinFreshBatch for reload', () => {
+  it('lands hidden cards via machineRef.spinFreshBatch and reveals them only on click', () => {
     const machineRef = createRef<SlotResultMachineHandle<string>>();
     const onRevealIndices = jest.fn();
 
     render(
       <SlotResultMachine
         results={results}
-        revealed={new Set([0, 1, 2, 3, 4])}
+        revealed={new Set()}
         wildIndex={0}
         disabledSet={new Set()}
         effectsEnabled={false}
@@ -129,9 +140,14 @@ describe('components/SlotResultMachine', () => {
       machineRef.current?.spinFreshBatch(newBatch, 4);
     });
 
-    expect(onRevealIndices).toHaveBeenCalledTimes(1);
-    const drawn = onRevealIndices.mock.calls[0][0] as number[];
-    expect(drawn).toHaveLength(4);
+    expect(onRevealIndices).not.toHaveBeenCalled();
+
+    const drawn: number[] = [];
+    for (let col = 0; col < 4; col++) {
+      fireEvent.click(screen.getByTestId(`slot-reveal-card-${col}`));
+      const call = onRevealIndices.mock.calls[col][0] as number[];
+      drawn.push(call[0]);
+    }
     expect([...drawn].sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
   });
 
@@ -205,7 +221,14 @@ describe('components/SlotResultMachine', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Pull Lever \(3 of 3 remaining\)/i }));
-    const drawn = onRevealIndices.mock.calls[0][0] as number[];
+    expect(onRevealIndices).not.toHaveBeenCalled();
+
+    const drawn: number[] = [];
+    for (let col = 0; col < 3; col++) {
+      fireEvent.click(screen.getByTestId(`slot-reveal-card-${col}`));
+      const call = onRevealIndices.mock.calls[col][0] as number[];
+      drawn.push(call[0]);
+    }
     expect([...drawn].sort((a, b) => a - b)).toEqual([0, 2, 4]);
   });
 });

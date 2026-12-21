@@ -24,7 +24,7 @@ interface SlotResultMachineProps<T extends string | number> {
   canReload?: boolean;
   machineRef?: React.Ref<SlotResultMachineHandle<T>>;
   onChangeReelCount: (count: SlotReelCount) => void;
-  onRevealIndices: (indices: number[]) => void;
+  onRevealIndices: (indices: number[], sourceEl?: HTMLElement | null) => void;
   onToggleDisable: (index: T) => void;
   onReloadBatch?: () => void;
   onViewGrid: () => void;
@@ -80,6 +80,14 @@ export default function SlotResultMachine<T extends string | number>({
 
   const isAnySpinning = spinningReels.some(Boolean);
 
+  const pendingHiddenCount = useMemo(
+    () =>
+      landedIndices.filter(
+        (idx) => idx !== null && !revealed.has(idx) && !disabledSet.has(results[idx]?.index)
+      ).length,
+    [landedIndices, revealed, disabledSet, results]
+  );
+
   const unrevealedIndices = useMemo(
     () =>
       results
@@ -131,7 +139,6 @@ export default function SlotResultMachine<T extends string | number>({
 
     if (!effectsEnabled || prefersReduced) {
       setSpinningReels(Array.from({ length: targetReelCount }, () => false));
-      onRevealIndices(picked);
       return;
     }
 
@@ -142,7 +149,6 @@ export default function SlotResultMachine<T extends string | number>({
       const delay = 650 + col * 350;
       const timerId = window.setTimeout(() => {
         setSpinningReels((prev) => prev.map((val, idx) => (idx === col ? false : val)));
-        onRevealIndices([resultIdx]);
       }, delay);
       timersRef.current.push(timerId);
     });
@@ -157,10 +163,12 @@ export default function SlotResultMachine<T extends string | number>({
   }));
 
   const canPullLever =
-    !isAnySpinning && (remainingCount > 0 || (canReload && Boolean(onReloadBatch)));
+    !isAnySpinning &&
+    pendingHiddenCount === 0 &&
+    (remainingCount > 0 || (canReload && Boolean(onReloadBatch)));
 
   const handlePullAction = () => {
-    if (isAnySpinning) return;
+    if (!canPullLever) return;
     if (remainingCount === 0) {
       if (canReload && onReloadBatch) {
         onReloadBatch();
@@ -389,7 +397,18 @@ export default function SlotResultMachine<T extends string | number>({
                               {remainingCount === 0 && revealed.size > 0 ? 'Empty' : '?'}
                             </span>
                           ) : !isOpen ? (
-                            <span className="text-2xl font-extrabold text-[#5b5349]">?</span>
+                            <button
+                              type="button"
+                              data-testid={`slot-reveal-card-${col}`}
+                              onClick={(e) => onRevealIndices([resultIndex], e.currentTarget)}
+                              aria-label={`Reveal card in reel ${col + 1}`}
+                              className="h-full w-full rounded bg-gradient-to-b from-amber-300 via-amber-200 to-amber-300 border border-amber-500/80 text-amber-950 flex flex-col items-center justify-center gap-0.5 px-1 shadow-sm hover:brightness-105 active:scale-[0.97] transition-transform focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-950"
+                            >
+                              <span className="text-2xl font-extrabold leading-none">?</span>
+                              <span className="text-[10px] font-bold uppercase tracking-wide">
+                                Tap to reveal
+                              </span>
+                            </button>
                           ) : (
                             <>
                               {isWild && (
@@ -483,6 +502,14 @@ export default function SlotResultMachine<T extends string | number>({
           >
             Spinning Reels...
           </button>
+        ) : pendingHiddenCount > 0 ? (
+          <button
+            type="button"
+            disabled
+            className="min-h-[44px] inline-flex items-center justify-center rounded-xl bg-gray-700 text-amber-200 font-bold px-6 py-3 border border-amber-400/35"
+          >
+            {`Tap ${pendingHiddenCount} hidden ${pendingHiddenCount === 1 ? 'card' : 'cards'} to reveal`}
+          </button>
         ) : (
           <button
             type="button"
@@ -493,7 +520,7 @@ export default function SlotResultMachine<T extends string | number>({
           </button>
         )}
 
-        {(canPullLever || isAnySpinning) && (
+        {(canPullLever || isAnySpinning || pendingHiddenCount > 0) && (
           <button
             type="button"
             onClick={onViewGrid}
